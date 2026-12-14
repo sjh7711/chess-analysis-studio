@@ -76,7 +76,7 @@ test('loss explanations identify verified tactical causes rather than just namin
     {fen:'k7/8/2b5/3N4/4P3/8/8/4K3 w - - 0 10',move:'Nb4',pv:['c6e4'],cause:/비숍의 공격길이 열려.*e4의 백 폰을 잡/},
     {fen:'k7/8/8/5n2/8/8/2R1K3/7R w - - 0 10',move:'Rg1',pv:['f5d4','e2f2','d4c2'],cause:/나이트의 동시 공격.*c2의 백 룩을 잡/},
     {fen:'k1r5/8/8/8/8/8/6Q1/4K3 w - - 0 10',move:'Qg1',pv:['c8c1','e1f2','c1g1','f2g1'],setup:true,cause:/c1에서 체크하면서 e1의 왕 뒤 g1의 퀸.*왕이 피한 뒤.*g1의 백 퀸을 잡/},
-    {fen:'k3r3/8/5b2/8/8/2P5/4N3/4K2R w - - 0 10',move:'Rg1',pv:['f6c3','e1f1'],existing:true,cause:/이미 c3의 폰이 공격받고 있었지만 나이트가 왕을 보호하느라 되잡을 수 없어.*c3의 백 폰을 잡/},
+    {fen:'k3r3/8/5b2/8/8/2P5/4N3/4K2R w - - 0 10',move:'Rg1',pv:['f6c3','e1f1'],existing:true,cause:/이미 c3의 폰이 공격받고 있었지만 핀에 걸린 e2의 나이트가 왕을 보호하느라 되잡을 수 없어.*c3의 백 폰을 잡/},
     {fen:'k7/8/8/8/3p4/8/4P3/7K w - - 0 10',move:'e4',pv:['d4e3'],cause:/앙파상을 허용해.*e4의 백 폰을 잡/},
   ];
   for (const {fen,move:san,pv,cause,existing,setup} of cases) {
@@ -151,7 +151,7 @@ test('brilliant offers explain the current board purpose without inventing their
     {fen:'3r3r/Rb3p1p/p4np1/1p1q4/kP6/P1Q2PPB/2P4P/1K6 w - - 2 30',san:'Rxb7',reply:'d5c4',purpose:/^백 룩이 b7의 흑 비숍을 잡습니다\./},
     {fen:'3r3r/1R3p1p/Q5p1/1p6/1kq5/5PPB/2P4P/1K6 w - - 0 33',san:'c3+',reply:'b4b3',purpose:/^백 폰이 c2에서 c3로 이동해 상대 왕을 체크합니다\./},
     {fen:'3r3r/1R3p1p/6p1/1p6/2q5/5PPB/1Q5P/1K1k4 w - - 4 36',san:'Bf1',reply:'d1e1',purpose:/^c4의 퀸을 공격합니다\./},
-    {fen:'7r/1R3p1p/6p1/1p6/2q5/5PP1/1Q1r3P/1K1k1B2 w - - 6 37',san:'Rd7',reply:'d1e1',purpose:/^d2의 룩을 공격합니다\./},
+    {fen:'7r/1R3p1p/6p1/1p6/2q5/5PP1/1Q1r3P/1K1k1B2 w - - 6 37',san:'Rd7',reply:'d1e1',purpose:/^열린 d파일\(오픈 파일\)에서 d2의 상대 룩에 도전합니다\./},
   ];
   for (const {fen,san,reply,purpose} of positions) {
     const chess=new Chess(fen),move=chess.move(san),response=chess.move(reply);
@@ -173,7 +173,7 @@ test('great moves lead with the verified tactic rather than the grading terminol
   ]};
   const description=describeMove(move,before,cp(0));
   assert.equal(description.grade.key,'great');
-  assert.match(description.text,/^c6의 퀸·g4의 룩을 동시에 공격합니다\./);
+  assert.match(description.text,/^c6의 퀸·g4의 룩을 동시에 공격하는 포크입니다\./);
   assert.match(description.grade.reason,/다른 후보보다 예상 승점을 크게 지키는/);
   assert.doesNotMatch(description.text,/희생|기물을 내줄|예상 승점|다른 후보/);
 });

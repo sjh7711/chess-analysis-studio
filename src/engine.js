@@ -1,5 +1,6 @@
-import { Chess, parseInfo, positionCommand, terminalResult, uciMove } from './chess-core.js';
-import { workerUrl } from './engine-options.js';
+import { Chess, isClaimableDrawResult, parseInfo, positionCommand, terminalResult, uciMove } from './chess-core.js';
+import { SETUP_CHESS_ENGINE_ID, workerUrl } from './engine-options.js';
+import { createFairyWorker } from './fairy-stockfish.js';
 import { exactSearchKey, SEARCH_CACHE_REVISION } from './search-result-cache.js';
 
 function recordIteration(pending, info) {
@@ -62,17 +63,18 @@ export class StockfishEngine {
     this.fallbackTried = false;
     this.resultCache = resultCache;
     this.searchIdentity = Object.freeze({engineId,hash,threads});
+    const fairy=engineId===SETUP_CHESS_ENGINE_ID;
     this.ready = new Promise((resolve, reject) => {
       this.rejectReady = reject;
       const loadFailure = () => {
-        if (!this.retryInitialization?.()) this.fail(new Error('엔진을 불러오지 못했습니다. 다시 시도하거나 Lite를 선택해 주세요.'));
+        if (!this.retryInitialization?.()) this.fail(new Error(fairy?'Fairy-Stockfish를 불러오지 못했습니다.':'엔진을 불러오지 못했습니다. 다시 시도하거나 Lite를 선택해 주세요.'));
       };
       const armReadyTimer = () => {
         clearTimeout(this.readyTimer);
         this.readyTimer = setTimeout(loadFailure, engineId === 'full' ? 180000 : 20000);
       };
       const initialize = async (compatibility = false) => {
-      const url = await workerUrl(engineId, { signal: this.abort.signal, threads, onProgress: onLoad, compatibility });
+      const url = fairy?'':await workerUrl(engineId, { signal: this.abort.signal, threads, onProgress: onLoad, compatibility });
       if (this.closed) return;
       onLoad(100);
       const sharedLite = engineId === 'lite' && threads === 1 && /\/stockfish-19-lite\.js(?:\?|$)/.test(url);
@@ -87,14 +89,18 @@ export class StockfishEngine {
         return true;
       };
       this.retryInitialization = fallback;
-      try { worker = new WorkerType(url); }
+      try { worker = fairy?await createFairyWorker(this.abort.signal):new WorkerType(url); }
       catch (error) { if (!fallback()) throw error; return; }
       this.worker = worker;
-      this.executionBuild = url.split('/').at(-1).split(/[?#]/)[0];
+      this.executionBuild = fairy?'fairy-stockfish-1.1.12-classical':url.split('/').at(-1).split(/[?#]/)[0];
       worker.onmessage = event => {
         if (this.closed || this.worker !== worker) return;
         for (const line of String(event.data).split('\n')) {
           if (line === 'uciok') {
+            if(fairy){
+              this.send('setoption name UCI_Variant value chess');
+              this.send('setoption name Use NNUE value false');
+            }
             if (threads > 1 || sharedLite) this.send(`setoption name Threads value ${threads}`);
             this.send(`setoption name Hash value ${hash}`);
             this.send('isready');
@@ -188,7 +194,7 @@ export class StockfishEngine {
     this.searchQueue=task.catch(()=>{});
     return task;
   }
-  async search(chess, { depth = 16, movetime = 1200, multipv = 3, searchMoves, onInfo, onSearchInfo, searchMode } = {}) {
+  async search(chess, { depth = 16, movetime = 1200, multipv = 3, searchMoves, onInfo, onSearchInfo, searchMode, continueClaimableDraw = false } = {}) {
     const generation = this.searchGeneration;
     await this.ready;
     for (;;) {
@@ -209,7 +215,11 @@ export class StockfishEngine {
       roots = [...new Set(searchMoves)];
     }
     const terminal = terminalResult(chess);
-    if (terminal) return terminal;
+    if (terminal) {
+      if (!continueClaimableDraw || !isClaimableDrawResult(terminal)) return terminal;
+      const automatic=terminalResult(chess,{continueClaimableDraw});
+      if(automatic)return automatic;
+    }
     const rootMoves = roots ? new Set(roots) : legalMoves;
     const candidateCount = Math.min(multipv, rootMoves.size);
     return new Promise((resolve, reject) => {
@@ -218,7 +228,8 @@ export class StockfishEngine {
       const timeout=searchMode==='depth'?(depth>=24?600000:depth>=20?300000:180000):movetime+15000;
       const timer = setTimeout(() => this.fail(new Error('분석을 완료하지 못했습니다. 깊이를 낮추거나 다시 시도해 주세요.')), timeout);
       this.idle = new Promise(done => { this.resolveIdle = done; });
-      this.pending = { resolve, reject, timer, turn: chess.turn(), rootMoves, multipv: candidateCount, iterations: new Map(), rootLines: new Map(), completed: null, onInfo, onSearchInfo, cancelled: false, searchMode, requestedDepth:depth };
+      this.pending = { resolve, reject, timer, turn: chess.turn(), rootMoves, multipv: candidateCount, iterations: new Map(), rootLines: new Map(), completed: null, onInfo, onSearchInfo, cancelled: false, searchMode, requestedDepth:depth,
+        drawClaim:terminal?.terminal };
       this.send(`setoption name MultiPV value ${candidateCount}`);
       this.send(positionCommand(chess));
       this.send(`go depth ${depth}${searchMode==='depth'?'':` movetime ${movetime}`}${roots ? ` searchmoves ${roots.join(' ')}` : ''}`);
@@ -247,6 +258,7 @@ export class StockfishEngine {
       if (pending.cancelled) return;
       try {
         const result=finalResult(pending,line.trim().split(/\s+/)[1]);
+        if(pending.drawClaim)result.drawClaim=pending.drawClaim;
         if(pending.searchMode==='depth'){
           if(!result.multipvComplete || result.depth!==pending.requestedDepth){
             const error=new Error('설정한 깊이의 분석을 완료하지 못했습니다. 다시 시도해 주세요.');

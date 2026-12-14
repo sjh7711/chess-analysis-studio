@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { MoveSounds, hasNewConfirmedMove } from '../src/move-sounds.js';
+import { variantMoveCue } from '../src/variant-move-sounds.js';
 
 test('only newly appended moves make live-game sounds, including a mating move and reconnect catch-up',()=>{
   const previous={id:'a',status:'active',moves:['e2e4','d7d5']};
@@ -33,6 +34,7 @@ function fixture(saved=null){
       return {duration:samples.length/wav.readUInt32LE(24),getChannelData:()=>samples};
     }
     createBufferSource(){const source={connect(){},disconnect(){},start(){played.push(source.buffer);},stop(){stopped.push(source);}};return source;}
+    createBuffer(channels,length,rate){const samples=new Float32Array(length);return {duration:length/rate,getChannelData:()=>samples};}
     createGain(){return {gain:{setValueAtTime(){}},connect(){},disconnect(){}};}
   }
   const host={AudioContext,localStorage:{getItem:()=>storage,setItem:(_,value)=>{storage=value;}},fetch:async url=>{
@@ -102,4 +104,40 @@ test('unsupported or blocked audio never prevents moving pieces',async()=>{
   const f=fixture();await f.sounds.prepare();
   f.sounds.context.state='suspended';f.sounds.context.resume=()=>Promise.reject(new Error('blocked'));
   assert.equal(await f.sounds.play(),false);
+});
+
+test('a special cue has a distinct audible tone and uses a local Korean voice when available',async()=>{
+  const f=fixture(), spoken=[];
+  assert.equal(await f.sounds.play({}, {cue:'장군'}),true);
+  assert.ok(f.played[0].getChannelData(0).some(sample=>Math.abs(sample)>.1));
+  let cancelled=0;
+  const koreanVoice={lang:'ko-KR',localService:true};
+  f.host.SpeechSynthesisUtterance=class {constructor(text){this.text=text;}};
+  f.host.speechSynthesis={
+    getVoices:()=>[{lang:'ko-KR',localService:false},koreanVoice],
+    speak:utterance=>spoken.push(utterance),
+    cancel:()=>{cancelled++;},
+  };
+  assert.equal(await f.sounds.play({}, {cue:'장군'}),true);
+  assert.equal(f.played[0],f.played[1]);
+  assert.equal(spoken[0].text,'장군');
+  assert.equal(spoken[0].voice,koreanVoice);
+  f.sounds.setEnabled(false);
+  assert.equal(cancelled,1);
+  assert.equal(await f.sounds.play({}, {cue:'장군'}),false);
+  assert.equal(spoken.length,1);
+});
+
+test('Janggi cues are based on the replayed position, including before a saved game ends',()=>{
+  const janggi={variant:'janggi',ruleSet:'friendly',moves:['e4d4','e7d7']};
+  assert.equal(variantMoveCue({...janggi,moves:['e4d4']}),undefined);
+  assert.equal(variantMoveCue(janggi),'빅장');
+  assert.equal(variantMoveCue({...janggi,moves:[...janggi.moves,'bikjang']}),undefined);
+  const checking=['a1a2','e7e6','a2d2','pass','i1i2','pass','i2f2','pass','e4e5','pass','e5e6','pass','e6e7','pass','d2d10'];
+  assert.equal(variantMoveCue({...janggi,moves:checking}),'장군');
+  assert.equal(variantMoveCue({...janggi,moves:[...checking,'e9d10']}),undefined);
+  const mate=['a1a2','c7b7','a2d2','f10e10','i1i2','b8b6','i2f2','pass','c4c5','pass',
+    'c5c6','pass','c6c7','pass','c7c8','pass','d2d8'];
+  assert.equal(variantMoveCue({...janggi,moves:mate.slice(0,-1)}),undefined);
+  assert.equal(variantMoveCue({...janggi,status:'finished',reason:'외통',moves:mate}),'외통');
 });

@@ -16,8 +16,9 @@ function line(moves=['e2e4','e7e5','g1f3','b8c6','f1c4','g8f6'],chess=base()) {
 }
 function pair() {
   const current=line(),replacement=line(['e2e4','e7e5','g1f3','d7d6','d2d4','e5d4']);
-  Object.assign(current,{explanationSnapshot:true});
-  Object.assign(replacement,{sourceScore:cp(70),sourceDepth:18,fullLength:18,focusNote:'새 교환 설명',title:'심층 응수'});
+  Object.assign(current,{explanationSnapshot:true,focusLength:3,focusResult:'기존 결과'});
+  Object.assign(replacement,{sourceScore:cp(70),sourceDepth:18,fullLength:18,focusNote:'새 교환 설명',
+    focusLength:6,focusResult:'새로운 핵심 결과',title:'심층 응수'});
   replacement.results.set(0,evaluation(70));
   return {current,replacement};
 }
@@ -49,6 +50,7 @@ test('automatic adoption changes only the unvisited suffix and preserves the dis
   assert.equal(current.results.get(0).score.value,70);assert.notEqual(current.results.get(0),replacement.results.get(0));
   assert.equal(current.sourceDepth,18);assert.equal(current.sourceScore.value,70);
   assert.equal(current.fullLength,18);assert.equal(current.focusNote,'새 교환 설명');assert.equal(current.title,'심층 응수');
+  assert.equal(current.focusLength,6);assert.equal(current.focusResult,'새로운 핵심 결과');
   assert.equal(current.explanationSnapshot,true);
   current.steps[2].explanation='개인 메모';current.results.get(0).score.value=123;current.sourceScore.value=456;
   assert.equal(serialized(replacement),cache);assert.equal(JSON.stringify(primary),primarySnapshot);

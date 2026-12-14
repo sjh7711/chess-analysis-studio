@@ -73,6 +73,23 @@ test('repetition context is sent to engine and terminal detection retains histor
   assert.match(positionCommand(chess),/moves g1f3 g8f6 f3g1 f6g8 g1f3 g8f6 f3g1 f6g8$/);
   assert.match(terminalResult(chess).terminal,/동형 반복/);
 });
+test('continued game records distinguish claimable and automatic draws', () => {
+  const position=new Chess();
+  const loop=['Nf3','Nf6','Ng1','Ng8'];
+  const replayOptions={continueClaimableDraw:true};
+  for(const move of [...loop,...loop])position.move(move);
+  assert.match(terminalResult(position).terminal,/3회 동형 반복/);
+  assert.equal(terminalResult(position,replayOptions),null);
+  for(const move of [...loop,...loop])position.move(move);
+  assert.match(terminalResult(position,replayOptions).terminal,/5회 동형 반복/);
+
+  const fifty=new Chess('4k3/8/8/8/8/8/R7/4K3 w - - 100 62');
+  const seventyFive=new Chess('4k3/8/8/8/8/8/R7/4K3 w - - 150 87');
+  assert.match(terminalResult(fifty).terminal,/50수 규칙/);
+  assert.equal(terminalResult(fifty,replayOptions),null);
+  assert.match(terminalResult(seventyFive,replayOptions).terminal,/75수 규칙/);
+  assert.equal(terminalResult(new Chess('7k/6Q1/5K2/8/8/8/8/8 b - - 150 87'),replayOptions).score.type,'mate');
+});
 test('grades distinguish white and black losses and preserve winning mates', () => {
   const result = value => ({score:{type:'cp',value},bestmove:'a2a3'});
   const move = {from:'e2',to:'e4',color:'w'};

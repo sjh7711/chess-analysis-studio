@@ -1,6 +1,15 @@
-import { gameAt, hasMoveReview } from './chess-core.js';
+import { gameAt, hasMoveReview, isClaimableDrawResult, needsCheckingOfferReview, needsContextualReview } from './chess-core.js';
 import { reviewMove } from './review.js';
 import { ReviewWorkerPool } from './review-pool.js';
+
+// A recorded next move proves that a claimable draw did not stop the game here.
+const recordedNextMove=(game,index)=>!game.expandedSetup && Boolean(game.moves[index]);
+export function recordedPositionOptions(game,index,options) {
+  return recordedNextMove(game,index) ? {...options,continueClaimableDraw:true} : options;
+}
+export function hasPrematureDraw(result,game,index) {
+  return isClaimableDrawResult(result) && recordedNextMove(game,index);
+}
 
 // A comparison needs its two completed source positions, not every position in
 // the game. Ready comparisons can fill slots while a difficult root finishes.
@@ -83,7 +92,9 @@ export async function reviewGame(game, {concurrency=1, createEngine, signal, poo
     if(runSignal.aborted||index<1||index>game.moves.length||scheduled.has(index)
       ||!accepted.has(index-1)||!accepted.has(index))return;
     const before=primary.get(index-1),after=primary.get(index),move=game.moves[index-1];
-    if(hasMoveReview(before,working.get(index),move))return;
+    const cached=working.get(index);
+    if(hasMoveReview(before,cached,move) && !needsCheckingOfferReview(before,cached,move)
+      && !needsContextualReview(before,cached,move))return;
     scheduled.add(index);beginReviews();
     // Individual leases coexist with the root map. The same background priority
     // preserves FIFO fairness and never consumes a second pool.map phase.
@@ -94,7 +105,7 @@ export async function reviewGame(game, {concurrency=1, createEngine, signal, poo
         try {
           await reported.worker.reset?.();jobSignal.throwIfAborted();
           const result=await reviewMove(reported.worker,gameAt(game,index-1),before,after,move,
-            before.overview?options:comparisonOptions);
+            recordedPositionOptions(game,index-1,before.overview?options:comparisonOptions));
           jobSignal.throwIfAborted();runSignal.throwIfAborted();
           reviewed++;await publish(result,index,'review');
           progress({phase:'review',index,type:'complete',depth:result.moveReview?.depth,
@@ -109,7 +120,8 @@ export async function reviewGame(game, {concurrency=1, createEngine, signal, poo
   };
   try {
     const positions=game.positions.map((_,index)=>index).filter(index=>{
-      if(isCached(primary.get(index))){accepted.add(index);return false;}
+      const result=primary.get(index);
+      if(isCached(result,index) && !hasPrematureDraw(result,game,index)){accepted.add(index);return false;}
       return true;
     });
     progress({phase:'position',index:null,type:'start'});
@@ -125,7 +137,7 @@ export async function reviewGame(game, {concurrency=1, createEngine, signal, poo
           // every worker. Assignment order must not seed a different evaluation.
           await reported.worker.reset?.();
           jobSignal.throwIfAborted();
-          const result=await reported.worker.analyze(gameAt(game,index),options);
+          const result=await reported.worker.analyze(gameAt(game,index),recordedPositionOptions(game,index,options));
           if(options.searchMode==='depth'&&!result.terminal
             &&(result.searchMode!=='depth'||!result.multipvComplete||result.depth!==options.depth))
             throw new Error('설정한 깊이를 완료하지 않은 국면은 리뷰에 저장할 수 없습니다.');

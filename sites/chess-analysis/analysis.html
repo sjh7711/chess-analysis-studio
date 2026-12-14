@@ -50,9 +50,14 @@
             <div class="analysis-progress" id="analysis-progress" hidden><div><span id="progress-text">전체 대국 · 0 / 60 국면</span><span id="progress-percent">0%</span></div><progress id="progress-bar" value="0" max="60" aria-label="전체 대국 분석 진행률"></progress><span id="progress-detail" class="progress-detail"></span></div>
             <div class="chart-wrap"><span class="chart-label top" id="chart-top-label">백 우세</span><svg id="eval-chart" viewBox="0 0 600 128" preserveAspectRatio="none" role="slider" tabindex="0" aria-label="평가 그래프 수 이동" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-describedby="chart-help"></svg><span class="chart-label bottom" id="chart-bottom-label">흑 우세</span><div id="chart-empty">아직 분석되지 않은 국면입니다.</div></div>
             <div class="chart-footer"><span id="chart-start">시작</span><span id="chart-help">클릭·드래그·방향키로 수 이동</span><span id="chart-last">30수</span></div></div>
+            <button class="opening-chip" id="opening-open" type="button" aria-haspopup="dialog" aria-controls="opening-dialog" hidden>
+              <span class="opening-eco" id="opening-code"></span>
+              <span id="opening-name"></span>
+              <span class="opening-detail-label">자세히</span>
+            </button>
           </section>
           <section class="engine-card" aria-label="엔진 분석">
-      <section class="move-coach" aria-label="현재 수 해설"><div class="coach-heading"><span id="coach-symbol" aria-hidden="true">♟</span><h3 id="coach-move">수 설명</h3><span id="coach-grade">분석 대기</span><button id="coach-explain" class="coach-explain" aria-label="이 수 설명" title="이 수의 이유를 보드에서 살펴보기" aria-controls="coach-text coach-explanation-controls" aria-expanded="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M8 13a6 6 0 1 1 8 0c-1 .8-1 1.5-1 3H9c0-1.5 0-2.2-1-3Z"/></svg></button></div><p id="coach-text" aria-live="polite" aria-atomic="true">기보에서 수를 선택하면 그 수의 의미를 설명합니다.</p><div class="coach-display-options"><label class="arrow-option"><input type="checkbox" id="show-arrow" checked> <span id="arrow-label">추천 수 표시</span></label></div><div id="coach-explanation-controls" class="coach-explanation-controls" hidden><span id="coach-scene" role="status"></span><button id="coach-prev" aria-label="설명 이전 장면" title="이전 장면">이전</button><button id="coach-next" aria-label="설명 다음 장면" title="다음 장면">다음</button><button id="coach-done">기보로</button></div></section>
+      <section class="move-coach" aria-label="현재 수 해설"><div class="coach-heading"><span id="coach-symbol" aria-hidden="true">♟</span><h3 id="coach-move">수 설명</h3><span id="coach-grade">분석 대기</span><button id="coach-explain" class="coach-explain" aria-label="이 수 설명" title="이 수의 이유를 보드에서 살펴보기" aria-controls="coach-text coach-explanation-controls" aria-expanded="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M8 13a6 6 0 1 1 8 0c-1 .8-1 1.5-1 3H9c0-1.5 0-2.2-1-3Z"/></svg></button></div><p id="coach-text" aria-live="polite" aria-atomic="true">기보에서 수를 선택하면 그 수의 의미를 설명합니다.</p><div class="coach-display-options"><label class="arrow-option"><input type="checkbox" id="show-arrow" checked> <span id="arrow-label">추천 수 표시</span></label></div><div id="coach-branches" class="coach-branches" role="group" aria-label="해설 수순 선택" hidden><button type="button" data-coach-branch="response">상대 응수</button><button type="button" data-coach-branch="alternative">대안 수순</button><button type="button" data-coach-branch="sacrifice">희생 수락</button></div><div id="coach-explanation-controls" class="coach-explanation-controls" hidden><span id="coach-scene" role="status"></span><button id="coach-prev" aria-label="설명 이전 장면" title="이전 장면">이전</button><button id="coach-next" aria-label="설명 다음 장면" title="다음 장면">다음</button><button id="coach-end" aria-label="핵심 결과로 이동" title="핵심 결과로 이동">결과</button><button id="coach-done">기보로</button></div></section>
       <p id="engine-download" class="engine-download" role="status" hidden></p>
     </section>
           <div class="tabs"><button class="tab active" id="moves-tab" aria-pressed="true">기보</button><button class="tab" id="study-tab" aria-pressed="false">자유 탐색</button><button class="tab" id="review-tab" aria-pressed="false">분석 요약</button><button class="download-button" id="export" aria-label="분석 PGN 저장" title="분석 PGN 저장">PGN 저장</button></div>
@@ -81,6 +86,29 @@
   <section id="insight-dock" class="insight-dock" aria-labelledby="insight-title">
     <div class="insight-inner"><div class="insight-heading"><h2 id="insight-title">수 설명</h2><span id="insight-evaluation"></span><span id="insight-playback"></span></div><div id="insight-content"><p>수를 선택하면 설명이 표시됩니다.</p></div></div>
   </section>
+  <dialog id="opening-dialog" class="modal opening-dialog" aria-labelledby="opening-title">
+    <div class="modal-heading">
+      <h2 id="opening-title"></h2>
+      <button class="icon-button" id="opening-close" type="button" aria-label="오프닝 설명 닫기"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <p id="opening-catalog-name" class="opening-meta"></p>
+    <p id="opening-match" class="opening-meta"></p>
+    <p id="opening-summary" class="opening-summary"></p>
+    <dl id="opening-plans" class="opening-plans">
+      <div><dt>백의 계획</dt><dd id="opening-white-plan"></dd></div>
+      <div><dt>흑의 계획</dt><dd id="opening-black-plan"></dd></div>
+    </dl>
+    <section class="opening-section" aria-labelledby="opening-line-heading">
+      <h3 id="opening-line-heading">기준 수순</h3>
+      <p id="opening-line" class="opening-line"></p>
+      <p id="opening-purpose" class="opening-purpose"></p>
+    </section>
+    <section id="opening-next" class="opening-section" aria-labelledby="opening-next-heading" hidden>
+      <h3 id="opening-next-heading">등록된 다음 수</h3>
+      <div id="opening-next-moves" class="opening-next-moves"></div>
+    </section>
+    <p class="opening-meta opening-source"><a href="https://github.com/lichess-org/chess-openings" target="_blank" rel="noopener noreferrer">오프닝 자료 Lichess · CC0</a></p>
+  </dialog>
   <dialog id="library-dialog" class="modal"><div class="modal-heading"><h2>내 기보</h2><button id="library-close" class="icon-button" aria-label="내 기보 닫기"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div><form id="library-save-form"><label class="input-label" for="library-name">현재 대국 이름</label><div class="library-save-row"><input id="library-name" maxlength="100" required><button class="button primary" type="submit">저장</button></div></form><p class="library-note">이 브라우저에 최대 50개 저장합니다. 같은 기보를 다시 저장하면 분석 결과도 갱신됩니다.</p><p id="library-message" role="status"></p><div id="library-list"></div><button id="library-undo" class="text-button" hidden>마지막 삭제 취소</button></dialog>
   <dialog id="pgn-dialog" class="modal"><div class="modal-heading"><h2 id="pgn-title">PGN 내보내기</h2><button id="pgn-close" class="icon-button" aria-label="PGN 내보내기 닫기"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div><textarea id="pgn-content" aria-label="내보낼 PGN" rows="12" readonly spellcheck="false"></textarea><div class="pgn-actions"><button id="pgn-copy" class="button outline">복사</button><button id="pgn-download" class="button primary">파일 저장</button></div></dialog>
   <dialog id="import-dialog" class="modal"><form id="import-form"><div class="modal-heading"><h2>기보 불러오기</h2><button type="button" class="icon-button" id="import-close" aria-label="닫기"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div><p class="modal-description">PGN: 전체 대국 · FEN: 단일 국면</p><div class="import-tabs"><label><input type="radio" name="import-type" value="pgn" checked> PGN 기보</label><label><input type="radio" name="import-type" value="fen"> FEN 국면</label></div><label class="input-label" for="import-text">기보 또는 FEN 붙여넣기</label><textarea id="import-text" rows="10" placeholder="[Event &quot;Live Chess&quot;]&#10;[White &quot;나&quot;]&#10;[Black &quot;상대&quot;]&#10;&#10;1. e4 e5 2. Nf3 Nc6 ..." spellcheck="false" required></textarea><div class="import-extra"><label class="text-button file-label">파일 선택<input type="file" id="import-file" accept=".pgn,.fen,.txt" hidden></label><button type="button" class="text-button" id="load-sample">제공한 대국 불러오기</button></div><p id="import-error" class="error-text" role="alert" hidden></p><button class="button primary" type="submit">불러오기</button><p class="privacy-note">기보는 이 브라우저에 저장됩니다.</p></form></dialog>
@@ -89,8 +117,8 @@
   <dialog id="engine-settings-dialog" class="modal engine-settings-modal" aria-labelledby="engine-settings-title">
     <form id="engine-settings-form">
       <div class="modal-heading"><h2 id="engine-settings-title">엔진 및 성능 설정</h2><button type="button" id="engine-settings-close" class="icon-button" aria-label="설정 닫기"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
-      <div class="engine-setting"><label for="engine-choice">분석 엔진</label><select id="engine-choice"><option value="lite">Stockfish 19 Lite · 기본 리뷰 · 약 2MB</option><option value="full">Stockfish 19 · 현재 국면·자유 탐색 · 약 95MB</option></select></div>
-      <p class="engine-setting-note">리뷰와 전구 설명은 Stockfish 19 Lite를 사용합니다. 정식판은 현재 국면 분석과 자유 탐색에서 선택할 수 있습니다.</p>
+      <div class="engine-setting"><label for="engine-choice">분석 엔진</label><select id="engine-choice"><option value="lite">Stockfish 19 Lite · 기본 리뷰 · 약 2MB</option><option value="full">Stockfish 19 · 현재 국면·자유 탐색 · 약 95MB</option><option value="setup" hidden>Fairy-Stockfish</option></select></div>
+      <p id="engine-choice-note" class="engine-setting-note"></p>
       <div class="engine-setting"><label for="settings-depth">분석 깊이</label><select id="settings-depth"><option value="12">12 · 빠르게</option><option value="16">16 · 균형</option><option value="20">20 · 자세히</option><option value="24">24 · 깊게</option></select></div>
       <div class="engine-setting"><label for="settings-time">전구 심층 확인 시간</label><select id="settings-time"><option value="0">자동 · 0.8~6초</option><option value="500">0.5초</option><option value="1000">1초</option><option value="3000">3초</option><option value="5000">5초</option><option value="10000">10초</option><option value="30000">30초</option></select></div>
       <div class="engine-setting"><label for="settings-review">전체 대국 검토</label><select id="settings-review"><option value="precise">정밀 검토 · 권장</option><option value="fast">빠른 검토</option></select></div>

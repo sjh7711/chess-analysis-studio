@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchingOnlineSnapshot } from '../src/online-game-cache.js';
+import { loadOnlineGame, loadSavedGame, matchingOnlineSnapshot } from '../src/online-game-cache.js';
 import { parseGame, gameAt, uciMove, hasMoveReview } from '../src/chess-core.js';
 import { restoreResults } from '../src/study.js';
 import { analysisKey, gameReviewOptions, normalizePerformance } from '../src/engine-options.js';
@@ -13,6 +13,52 @@ const options = gameReviewOptions(20, performance);
 const configKey = analysisKey('lite', 20, performance, 'game');
 const isCached = result => result?.configKey === configKey && !result.overview;
 const cp = value => ({ type: 'cp', value });
+
+const onlineGameId = 'b'.repeat(32);
+const gameRequest = (color, overrides = {}) => async (path, options) => {
+  assert.equal(path, '/api/play/games/' + onlineGameId);
+  assert.equal(options.cache, 'no-store');
+  return Response.json({ game: { id: onlineGameId, status: 'finished', color, pgn: game.input, ...overrides } });
+};
+
+test('the authenticated player starts at the bottom regardless of whose move it is or who cached the game', async () => {
+  const saved = { ...snapshot(), onlineGameId, startFlipped: true };
+  for (const [color, flipped] of [['b', true], ['w', false], [null, false]]) {
+    const request = gameRequest(color);
+    const fetched = await loadOnlineGame(onlineGameId, request);
+    assert.equal(fetched.startFlipped, flipped);
+    assert.equal(fetched.onlineGameId, onlineGameId);
+    assert.equal(matchingOnlineSnapshot(fetched, saved), saved);
+    const restored = await loadSavedGame(saved, request);
+    assert.equal(restored.startFlipped, flipped);
+    assert.equal(restored.input, game.input);
+  }
+});
+
+test('saved player orientation follows the original game history, never an unrelated game or imported PGN', async () => {
+  const saved = { ...snapshot(), onlineGameId };
+  const renamed = await loadSavedGame(saved, gameRequest('b', { pgn: '[White "New white"]\n\n1. e4 e5 *' }));
+  assert.equal(renamed.startFlipped, true);
+  const changed = await loadSavedGame(saved, gameRequest('b', { pgn: '1. e4 c5 *' }));
+  assert.ok(!changed.startFlipped);
+  assert.equal(changed.input, game.input);
+  const offline = await loadSavedGame(saved, async () => { throw new Error('offline'); });
+  assert.ok(!offline.startFlipped);
+  assert.equal(offline.onlineGameId, onlineGameId);
+  assert.equal(offline.input, game.input);
+  let calls = 0;
+  const imported = await loadSavedGame(snapshot(), () => { calls++; });
+  assert.equal(calls, 0);
+  assert.ok(!imported.startFlipped);
+});
+
+test('only finished standard and setup chess records can set the analysis perspective', async () => {
+  const fetchGame = overrides => loadOnlineGame(onlineGameId, gameRequest('b', overrides));
+  assert.equal((await fetchGame({ variant: 'setup-chess' })).startFlipped, true);
+  await assert.rejects(fetchGame({ status: 'active' }), /끝난 대국/);
+  await assert.rejects(fetchGame({ variant: 'janggi' }), /체스 대국/);
+  await assert.rejects(loadOnlineGame('invalid'), /대국 번호/);
+});
 
 function primary(index) {
   const chess = gameAt(game, index);

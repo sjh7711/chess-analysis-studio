@@ -19,7 +19,7 @@ test('Nc3 explains the actual central purpose before any grading language',()=>{
 test('a check-and-rook attack is described without claiming a forced gain',()=>{
   // Kasparov–Topalov, Wijk aan Zee 1999, before 35.Qb2+.
   const played=move('3r3r/1R3p1p/6p1/1p6/2q5/5PPB/3k3P/QK6 w - - 2 35','Qb2+');
-  assert.equal(describeHumanMove(played),'체크하면서 h8의 룩도 겨냥합니다.');
+  assert.equal(describeHumanMove(played),'체크하면서 h8의 룩도 겨냥하는 포크입니다.');
   assert.doesNotMatch(describeHumanMove(played),/킹·|이깁|잡을 수밖에|강제|예상 승점/);
 });
 

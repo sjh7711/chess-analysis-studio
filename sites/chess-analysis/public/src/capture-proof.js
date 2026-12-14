@@ -109,6 +109,14 @@ export function immediateMaterialCaptures(position,minimum=3,options={}){
   catch{return [];}
 }
 
+export function captureExchangeGain(position,first,options={}){
+  try{
+    const work=workFor(options),chess=copyHistory(position,work);
+    const capture=legal(chess,work).find(move=>move.captured&&uci(move)===first);
+    return capture?captureGain(chess,capture,work):null;
+  }catch{return null;}
+}
+
 function snapshotLoss(root,line,snapshot,color){
   if(!snapshot||!Number.isInteger(snapshot.start)||!Number.isInteger(snapshot.end)||!Number.isFinite(snapshot.loss))return null;
   if(snapshot.start===0)return snapshot.end===0&&snapshot.loss===0?0:null;

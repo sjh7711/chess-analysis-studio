@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Chess,classifyMove,uciMove} from '../src/chess-core.js';
+import {explainMove} from '../src/insight.js';
 
 function fixture({black=false,mate=false}={}) {
   const fen=mate?(black?'k6r/8/1RKQ4/8/8/8/8/8 b - - 0 30':'8/8/8/8/8/4qkr1/8/R6K w - - 0 30')
@@ -38,6 +39,71 @@ test('same-setting deeper child evidence can withhold great while a consistent c
   assert.equal(unchanged(deeper).key,'best');
   const consistent=fixture();consistent.after.score.value=65;consistent.after.lines[0].score.value=65;
   assert.equal(unchanged(consistent).key,'great');
+});
+
+test('the best available defense can still leave the side substantially worse',()=>{
+  const item=fixture();
+  item.before.score.value=-225;
+  item.before.lines[0].score.value=-225;
+  item.before.lines[1].score.value=-500;
+  item.after.moveReview.beforeScore.value=-225;
+  item.after.moveReview.score.value=-225;
+  item.after.score.value=-215;
+  item.after.lines[0].score.value=-215;
+  assert.equal(unchanged(item).key,'best');
+});
+
+test('a smaller decisive gap needs a completed fixed-depth search on both sides of the played move',()=>{
+  const item=fixture();
+  item.before.lines[1].score.value=-18;
+  item.before.lines[1].pv=['e1d1'];
+  item.after.score.value=65;
+  item.after.lines[0].score.value=65;
+  assert.equal(unchanged(item).key,'best');
+  item.before.searchMode=item.after.searchMode='depth';
+  assert.equal(unchanged(item).key,'great');
+  item.after.multipvComplete=false;
+  assert.equal(unchanged(item).key,'best');
+});
+
+test('taking an exposed knight stays best when the score gap comes from the immediate capture',()=>{
+  const chess=new Chess('4k2r/7p/8/3n4/8/3R4/8/4K3 w k - 0 20');
+  const move=chess.move('Rxd5'),first=uciMove(move);
+  const score={type:'cp',value:80},configKey='free-capture';
+  const response=['h8g8','d5d4'];
+  for (const uci of response) chess.move(uci);
+  const before={score,depth:16,bestmove:first,multipvComplete:true,configKey,lines:[
+    {multipv:1,depth:16,score,pv:[first,...response]},
+    {multipv:2,depth:16,score:{type:'cp',value:-100},pv:['d3c3','d5c3']},
+  ]};
+  const after={score,depth:16,bestmove:response[0],multipvComplete:true,configKey,lines:[
+    {multipv:1,depth:16,score,pv:response},
+  ],moveReview:{version:1,fen:move.before,uci:first,configKey,beforeScore:score,beforeDepth:16,beforeBestmove:first,
+    score,depth:16,pv:[first,...response],source:'best'}};
+  assert.equal(unchanged({before,after,move}).key,'best');
+});
+
+test('a capture that opens a subsequent rook capture retains the great-move evidence and replay',()=>{
+  const chess=new Chess('r1b2rk1/2p2ppp/P7/3P2n1/3P4/3RPP2/1P4PP/1N3R1K b - - 0 24');
+  const move=chess.move('Bxa6'),first=uciMove(move);
+  const response=['d3d1','a6f1','d1f1'];
+  const alternative=['c7c6','d5c6','c8a6'];
+  const score={type:'cp',value:-510},childScore={type:'cp',value:-465},configKey='capture-combination';
+  const before={score,depth:16,bestmove:first,multipvComplete:true,configKey,lines:[
+    {multipv:1,depth:16,score,pv:[first,...response]},
+    {multipv:2,depth:16,score:{type:'cp',value:-161},pv:alternative},
+  ]};
+  const after={score:childScore,depth:16,bestmove:response[0],multipvComplete:true,configKey,lines:[
+    {multipv:1,depth:16,score:childScore,pv:response},
+  ],moveReview:{version:1,fen:move.before,uci:first,configKey,beforeScore:score,beforeDepth:16,beforeBestmove:first,
+    score,depth:16,pv:[first,...response],source:'best'}};
+  const grade=unchanged({before,after,move});
+  assert.equal(grade.key,'great');
+  assert.equal(grade.evidence.kind,'capture-starts-combination');
+  const coach=explainMove(move,before,after);
+  assert.match(coach.summary,/Bxf1.*f1.*룩/);
+  assert.deepEqual(coach.response.pv,response);
+  assert.deepEqual(coach.alternative.pv,alternative);
 });
 
 test('incomplete, shallower, differently configured or illegal child evidence cannot withhold great',()=>{

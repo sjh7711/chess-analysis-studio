@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "chess.js": "1.4.0",
+    "fairy-stockfish-nnue.wasm": "1.1.12",
     "stockfish": "19.0.0"
   },
   "engines": { "node": ">=20" }

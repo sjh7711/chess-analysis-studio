@@ -1,7 +1,7 @@
 import { uciMove } from './chess-core.js';
 import { cloneChess } from './study.js';
 
-const SOURCE_FIELDS=['sourceScore','sourceDepth','fullLength','focusNote','title','startLabel','conditional','bestResponse'];
+const SOURCE_FIELDS=['sourceScore','sourceDepth','fullLength','focusNote','focusLength','focusResult','title','startLabel','conditional','bestResponse'];
 const own=(value,key)=>Object.prototype.hasOwnProperty.call(value,key);
 const token=step=>step?.uci||uciMove(step);
 

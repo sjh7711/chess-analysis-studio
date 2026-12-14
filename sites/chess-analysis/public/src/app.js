@@ -1,20 +1,22 @@
-import { Chess, parseGame, gameAt, classifyMove, hasMoveReview, assessedMoveResult, MOVE_GRADES, GRADING_BASIS, formatScore, scoreValue, exportPgn } from './chess-core.js';
+import { Chess, parseGame, gameAt, classifyMove, hasMoveReview, needsCheckingOfferReview, needsContextualReview, assessedMoveResult, MOVE_GRADES, GRADING_BASIS, formatScore, scoreValue, exportPgn, formatTimeControl, uciMove } from './chess-core.js';
 import { StockfishEngine } from './engine.js';
 import { CompletedSearchCache } from './search-result-cache.js';
-import { ENGINES, DEFAULT_ENGINE_ID, REVIEW_ENGINE_ID, AUTO_THREAD_LABEL, availableReviewWorkers, automaticThreads, engineId, normalizePerformance, searchOptions, reviewOptions, gameReviewOptions, analysisKey } from './engine-options.js';
+import { DEFAULT_ENGINE_ID, REVIEW_ENGINE_ID, SETUP_CHESS_ENGINE_ID, AUTO_THREAD_LABEL, availableReviewWorkers, automaticThreads, engineId, engineName, normalizePerformance, searchOptions, reviewOptions, gameReviewOptions, analysisKey } from './engine-options.js';
 import { BackgroundReview } from './background-review.js';
+import { hasPrematureDraw, recordedPositionOptions } from './game-review.js';
 import { reviewProgress } from './review-progress.js';
 import { ContinuationAnalysis } from './continuation-analysis.js';
 import { ReviewWorkerPool } from './review-pool.js';
 import { analyzeForeground } from './foreground-analysis.js';
 import { isPositionResultCached } from './analysis-cache.js';
-import { matchingOnlineSnapshot } from './online-game-cache.js';
+import { isOnlineGameId, loadOnlineGame, loadSavedGame, matchingOnlineSnapshot } from './online-game-cache.js';
 import { chartView, seedExplorationBase } from './exploration-chart.js';
 import { pieceSvg, pieceSnapshot, pieceTransitions, StepNavigation, capturedPieces, capturedMarkup } from './pieces.js';
 import { BoardAnnotations } from './annotations.js';
 import { SAMPLE_PGN } from './sample.js';
 import { AnalysisLine, StudySceneStore, PlaybackClock, PIECE_NAMES, cloneChess, editedPosition, materialBalance, exportLine, restoreResults, moveText } from './study.js';
 import { createInsightLine, describeMove, explainMove, refineInsight, moveLabel, moveTurn } from './insight.js';
+import { openingAt, openingDetails } from './opening-reference.js';
 import { StableActionMarkup } from './insight-actions.js';
 import { humanRecommendation } from './human-recommendation.js';
 import { explanationArrows } from './coach-arrows.js';
@@ -28,8 +30,10 @@ const moveSounds=new MoveSounds({button:$('move-sound')});
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 const STORAGE = 'chessreview.v1';
 const LIBRARY = 'chessreview.library.v1';
+const onlineGameId = new URL(location.href).searchParams.get('onlineGame');
 let removedGame = null, exportFilename = 'chess-review.pgn', insightContext = null;
 let coachCache=null, coachExpanded=null;
+let openingCatalog, openingLoad, openingView;
 const studyScenes=new StudySceneStore();
 const insightActions=new StableActionMarkup({render(markup){
   $('insight-content').innerHTML=markup;
@@ -117,19 +121,20 @@ window.addEventListener('analysis-notice',({detail:{message,test}})=>{
 try {
   const saved = JSON.parse(localStorage.getItem(STORAGE));
   if (saved?.input) {
-    state.game = parseGame(saved.input, saved.kind);
+    state.game = isOnlineGameId(onlineGameId) ? parseGame(saved.input, saved.kind) : await loadSavedGame(saved);
+    state.flipped = state.game.startFlipped ?? false;
     state.index = Math.min(state.game.moves.length, Math.max(0, Number(saved.index) || 0));
     if (settings[saved.depth]) $('depth').value = saved.depth;
     // Start with the selected review engine and restore only matching results.
     selectedEngine = REVIEW_ENGINE_ID;
     performanceOptions = normalizePerformance(saved.performance, maxThreads,logicalCores);
     if (saved.analysisVersion!==2) performanceOptions.reviewMode='precise';
-    state.results = restoreResults(saved,state.game.positions.length,ENGINES[selectedEngine].name);
-    for (const [index,result] of state.results) if (!isCached(result)) state.results.delete(index);
+    state.results = restoreResults(saved,state.game.positions.length,engineName(activeEngine()));
+    for (const [index,result] of state.results) if (!isCached(result,index)) state.results.delete(index);
   }
 } catch { /* Unavailable or outdated local storage never prevents startup. */ }
 
-function snapshotCurrent() { return { analysisVersion:2, input:state.game.input, kind:state.game.kind, index:state.index, depth:$('depth').value, engine:ENGINES[selectedEngine].name, performance:performanceOptions, results:[...state.results] }; }
+function snapshotCurrent() { return { analysisVersion:2, input:state.game.input, kind:state.game.kind, onlineGameId:state.game.onlineGameId, index:state.index, depth:$('depth').value, engine:engineName(activeEngine()), performance:performanceOptions, results:[...state.results] }; }
 function persist() {
   try { localStorage.setItem(STORAGE, JSON.stringify(snapshotCurrent())); }
   catch { /* Private browsing and storage limits are non-fatal. */ }
@@ -185,11 +190,18 @@ function gradeContext(results,moves,index) {
   const history=gradingHistory(moves),moveIndex=history.moveIndex+index-1;
   return {previous:results.get(index-2),previousMove:history.moves[moveIndex-1],previousGrade:gradesThrough(results,moves,index-1),moves:history.moves,moveIndex};
 }
-function reviewedPositionCount() { return state.game.positions.filter((_,index)=>isCached(state.results.get(index)) && (!index || hasMoveReview(state.results.get(index-1),state.results.get(index),state.game.moves[index-1]))).length; }
+function reviewedPositionCount() {
+  return state.game.positions.filter((_,index)=>{
+    const before=state.results.get(index-1),after=state.results.get(index),move=state.game.moves[index-1];
+    return isCached(after,index) && (!index || hasMoveReview(before,after,move) && !needsCheckingOfferReview(before,after,move)
+      && !needsContextualReview(before,after,move));
+  }).length;
+}
 function shownResult() { return state.editor ? null : currentResult(); }
-function configKey(scope='position') { return analysisKey(selectedEngine,Number($('depth').value),performanceOptions,scope); }
-function isCached(result) {
-  if (!result) return false;
+function activeEngine(preferred=selectedEngine) { return state.game.expandedSetup?SETUP_CHESS_ENGINE_ID:preferred; }
+function configKey(scope='position') { return analysisKey(activeEngine(),Number($('depth').value),performanceOptions,scope); }
+function isCached(result,index) {
+  if (!result || hasPrematureDraw(result,state.game,index)) return false;
   if (result.terminal) return true;
   if (result.overview && performanceOptions.reviewMode === 'precise') return false;
   if (result.configKey) return result.configKey === configKey() || result.configKey === configKey('game');
@@ -230,7 +242,7 @@ function completeContinuation(line=state.line) {
     &&line.graphAnalysis.route===route
     &&Array.from({length:line.steps.length+1},(_,index)=>line.results.get(index))
       .every(result=>isPositionResultCached(result,key)))return;
-  const hash=performanceOptions.hash,selected=selectedEngine;
+  const hash=performanceOptions.hash,selected=activeEngine();
   void continuationAnalysis.start({game:state.game,line,pool:sharedEnginePool(),
     workerKey:`${selected}:${hash}:1`,
     createWorker:()=>new StockfishEngine(Worker,{engineId:selected,hash,threads:1,resultCache:completedSearches}),
@@ -240,7 +252,7 @@ function completeContinuation(line=state.line) {
   if(job?.line===line)line.graphAnalysis={id:job.id,configKey:key,route,
     completed:job.completed,total:job.total,status:job.status};
 }
-function foregroundLease(run,task,{engineId:selected=selectedEngine,hash=performanceOptions.hash}={}) {
+function foregroundLease(run,task,{engineId:selected=activeEngine(),hash=performanceOptions.hash}={}) {
   const request=new AbortController();
   foregroundAbort=request;
   return sharedEnginePool().submit({priority:10,signal:request.signal,
@@ -297,11 +309,12 @@ async function analyzeCurrent(force = false) {
   const positionKey=configKey();
   // Inherited game scores may be displayed while waiting, but a branch must
   // grade its parent and child with the same position policy at every worker count.
-  const cacheMatches=state.line ? result=>isPositionResultCached(result,positionKey) : isCached;
   const cached=currentResult(),position=state.line?.cursor??state.index,results=state.line?state.line.results:state.results;
+  const cacheMatches=state.line ? result=>isPositionResultCached(result,positionKey) : (result,offset=0)=>isCached(result,position+offset);
   const move=state.line?state.line.steps[position-1]:state.game.moves[position-1],before=results.get(position-1);
-  const needsReview=move && (state.line ? !cacheMatches(before)||!hasMoveReview(before,cached,move)
-    : cacheMatches(before)&&!hasMoveReview(before,cached,move));
+  const moveReviewReady=hasMoveReview(before,cached,move)&&!needsCheckingOfferReview(before,cached,move)
+    && !needsContextualReview(before,cached,move);
+  const needsReview=move && (state.line ? !cacheMatches(before,-1)||!moveReviewReady : cacheMatches(before,-1)&&!moveReviewReady);
   if (!force && cacheMatches(cached) && !needsReview) { completeContinuation();renderAnalysis();schedulePlayback();return; }
   stopJob();
   const run = generation;
@@ -315,19 +328,23 @@ async function analyzeCurrent(force = false) {
   const options = full?.options || searchOptions(Number($('depth').value),performanceOptions);
   const comparisonOptions=full?.comparisonOptions || options;
   const overviewOptions=full?.options || reviewOptions(Number($('depth').value),performanceOptions);
+  const game=state.game;
+  const recordedOptions=(settings,offset=0)=>line?settings:recordedPositionOptions(game,index+offset,settings);
   const key=full?.configKey || configKey();
-  const parent=move ? line ? line.position(position-1) : gameAt(state.game,index-1) : null;
+  const parent=move ? line ? line.position(position-1) : gameAt(game,index-1) : null;
   state.mode = 'position';
   state.error = null;
   renderAnalysis();
   if (state.line) renderStudy();
   try {
     const output=await foregroundLease(run,(worker,signal)=>analyzeForeground(worker,{
-      chess,parent,before:results.get(position-1),cached:results.get(position),move,options,comparisonOptions,overviewOptions,overview:!!full?.overview,
-      configKey:key,force,isCached:full?.isCached||cacheMatches,signal,
-    }),full?{engineId:REVIEW_ENGINE_ID,hash:full.hash}:undefined);
+      chess,parent,before:results.get(position-1),cached:results.get(position),move,options:recordedOptions(options),
+      parentOptions:recordedOptions(options,-1),comparisonOptions:recordedOptions(comparisonOptions,-1),
+      overviewOptions:recordedOptions(overviewOptions,-1),overview:!!full?.overview,
+      configKey:key,force,isCached:full?(result,offset)=>full.isCached(result,index+offset):cacheMatches,signal,
+    }),full?{engineId:activeEngine(REVIEW_ENGINE_ID),hash:full.hash}:undefined);
     if (run !== generation) return;
-    if(move&&output.before&&(line||!isCached(results.get(position-1))))results.set(position-1,output.before);
+    if(move&&output.before&&(line||!isCached(results.get(position-1),position-1)))results.set(position-1,output.before);
     results.set(line?cursor:index,output.result);
     if(!line)persist();
   } catch (error) {
@@ -355,10 +372,12 @@ async function analyzeGame(restart = false) {
   const overviewOptions = gameReviewOptions(Number($('depth').value),performanceOptions);
   const game=state.game,results=state.results,key=configKey('game'),hash=performanceOptions.hash,
     concurrency=performanceOptions.threads,overview=performanceOptions.reviewMode!=='precise';
+  const reviewEngine=activeEngine(REVIEW_ENGINE_ID);
   state.error = null;
-  const work=backgroundReview.start({game,results,concurrency,hash,pool:sharedEnginePool(),workerKey:`${REVIEW_ENGINE_ID}:${hash}:1`,
-    createEngine:()=>new StockfishEngine(Worker,{engineId:REVIEW_ENGINE_ID,hash,threads:1,resultCache:completedSearches}),
-    isCached:result=>!!result?.terminal||result?.configKey===key&&(!result.overview||overview),
+  const work=backgroundReview.start({game,results,concurrency,hash,pool:sharedEnginePool(),workerKey:`${reviewEngine}:${hash}:1`,
+    createEngine:()=>new StockfishEngine(Worker,{engineId:reviewEngine,hash,threads:1,resultCache:completedSearches}),
+    isCached:(result,index)=>!hasPrematureDraw(result,game,index)
+      && (!!result?.terminal||result?.configKey===key&&(!result.overview||overview)),
     options:overviewOptions,comparisonOptions:options,configKey:key,overview});
   renderResults();
   if(state.line&&!state.line.explanationSnapshot&&!state.editor)scheduleAnalysis();
@@ -374,7 +393,7 @@ function renderGame() {
     $(id).title = heading;
   }
   $('game-title').innerHTML = `${escape(h.White || '백')} <span>vs</span> ${escape(h.Black || '흑')}`;
-  const tc = /^\d+$/.test(h.TimeControl) ? `${Number(h.TimeControl)/60}분` : h.TimeControl?.includes('+') ? `${h.TimeControl.split('+')[0]/60}분 + ${h.TimeControl.split('+')[1]}초` : null;
+  const tc = formatTimeControl(h.TimeControl);
   $('game-meta').textContent = [h.Site === '?' ? null : h.Site, h.Date === '????.??.??' ? null : h.Date, tc, state.game.kind === 'fen' ? 'FEN 국면 분석' : `${state.game.moves.length}번 이동`].filter(Boolean).join(' · ');
   $('game-result').textContent = ({'1-0':'1–0','0-1':'0–1','1/2-1/2':'½–½'})[h.Result] || '—';
   $('game-result-label').textContent = ({'1-0':'백 승리','0-1':'흑 승리','1/2-1/2':'무승부'})[h.Result] || '분석 보드';
@@ -483,33 +502,51 @@ function currentHumanChoice() {
   return choice;
 }
 
+function coachBranchLabel(kind,insight,move) {
+  if(kind==='response')return '상대 응수';
+  if(kind==='sacrifice')return insight.grade.evidence?.kind==='queen-tempo'?'기물을 잡는 경우':'희생 수락 예시';
+  return insight.alternative.pv[0]===uciMove(move)?'최선 수순':'대안 수순';
+}
+
 function renderCoach() {
   const explaining=state.line?.kind==='pv' && state.line.reviewIndex===insightContext?.index && state.game===insightContext?.game;
   const expanded=!state.line && !state.editor && coachExpanded?.game===state.game && coachExpanded.index===state.index;
   if (explaining || expanded) {
     const {insight,game,index}=explaining?insightContext:coachExpanded;
-    const line=explaining?state.line:null, step=line?.steps[line.cursor-1];
-    $('coach-move').textContent=moveLabel(game.moves[index-1]);
+    const line=explaining?state.line:null, step=line?.steps[line.cursor-1],move=game.moves[index-1];
+    $('coach-move').textContent=moveLabel(move);
     $('coach-grade').textContent=insight.grade.label;
     $('coach-symbol').textContent='';
     $('coach-symbol').className='explanation';
     $('coach-symbol').textContent='💡';
-    const conditional=line?.reviewKind==='sacrifice';
-    const fact=conditional?insight.sacrificeFact:line?.reviewKind==='alternative'?insight.alternativeFact:insight.responseFact;
-    $('coach-text').textContent=line ? [step?.explanation || insight.summary || insight.reason,conditional&&line.cursor===line.steps.length&&fact?`예시 요약: ${fact}`:''].filter(Boolean).join(' ') : insight.summary || insight.reason;
+    const caption=step?.explanation || insight.summary || insight.reason || '';
+    const atResult=!!line && line.cursor===line.focusLength;
+    const result=atResult?line.focusResult:'';
+    $('coach-text').textContent=result && !step?.san.endsWith('#') && !caption.includes(result)?`${caption} ${result}`:caption;
+    const choices=$('coach-branches');
+    for(const button of choices.querySelectorAll('[data-coach-branch]')) {
+      const kind=button.dataset.coachBranch;
+      button.hidden=!insight[kind]?.moves.length;
+      if(button.hidden)continue;
+      button.textContent=coachBranchLabel(kind,insight,move);
+      button.setAttribute('aria-pressed',String(line?.reviewKind===kind && line.reviewScope==='core'));
+    }
+    choices.hidden=!choices.querySelector('button:not([hidden])');
     $('coach-explain').disabled=false;
     $('coach-explain').setAttribute('aria-expanded','true');
     $('coach-explain').setAttribute('aria-label','수 설명 닫기');
     $('coach-explanation-controls').hidden=false;
     const depthLabel=Number.isInteger(line?.sourceDepth)?` · 깊이 ${line.sourceDepth}`:'';
-    $('coach-scene').textContent=line?`${conditional?'가정한 수락 분기':line.reviewKind==='alternative'?'대안 수순':'상대 응수'}${depthLabel} · ${line.cursor} / ${line.steps.length}${line.refinementStatus?`\n${line.refinementStatus}`:''}`:'수의 목적과 판정 이유';
+    $('coach-scene').textContent=line?`${coachBranchLabel(line.reviewKind,insight,move)}${depthLabel} · ${line.cursor} / ${line.steps.length}${atResult?' · 핵심 결과':''}${line.refinementStatus?`\n${line.refinementStatus}`:''}`:'수의 목적과 판정 이유';
     $('coach-scene').title=line?`깊이는 이 설명 근거의 실제 완료 탐색 깊이이며 재생 이동 개수와 다릅니다.${line.sourceScore?` 이 설명 분기 평가: ${displayScore(line.sourceScore)} (${evaluationSide()} 기준).`:''} 대국의 원래 등급과 점수는 유지됩니다.`:'';
-    $('coach-prev').hidden=$('coach-next').hidden=!line;
+    $('coach-prev').hidden=$('coach-next').hidden=$('coach-end').hidden=!line;
     $('coach-prev').disabled=!line || line.cursor===0;
     $('coach-next').disabled=!line || line.cursor===line.steps.length;
+    $('coach-end').disabled=!line || atResult;
     return;
   }
   $('coach-explanation-controls').hidden=true;
+  $('coach-branches').hidden=true;
   $('coach-explain').setAttribute('aria-expanded','false');
   $('coach-explain').setAttribute('aria-label','이 수 설명');
   const cursor=state.line ? state.line.cursor : state.index;
@@ -534,14 +571,76 @@ function renderCoach() {
   $('coach-explain').disabled=!!state.editor || !!state.line || !comment.grade;
 }
 
+function renderOpening() {
+  const button=$('opening-open');
+  const {game,index,line,editor}=state;
+  if (editor || game.headers.Variant==='Setup Chess') {
+    button.hidden=true;
+    openingView=null;
+    $('opening-dialog').close();
+    return;
+  }
+  if (!openingCatalog) {
+    openingLoad ??= import('./opening-names.js').then(catalog=>{
+      openingCatalog=catalog;
+      renderOpening();
+    }).catch(error=>console.warn('오프닝 자료를 불러오지 못했습니다.',error));
+    return;
+  }
+  const cursor=line?.cursor??index, step=line?.steps[cursor-1];
+  if (openingView?.game===game && openingView.line===line && openingView.cursor===cursor && openingView.step===step) return;
+  const opening=openingAt(openingCatalog,game,index,line);
+  openingView={game,line,cursor,step,opening};
+  button.hidden=!opening;
+  if (!opening) {
+    $('opening-dialog').close();
+    return;
+  }
+  $('opening-code').textContent=opening.eco;
+  $('opening-name').textContent=opening.title;
+  button.title=opening.match==='history' ? `마지막으로 확인된 오프닝 국면 · ${opening.matchedMove??'시작 국면'}` : '오프닝 설명 보기';
+  if ($('opening-dialog').open) renderOpeningDialog(opening);
+}
+
+function renderOpeningDialog(opening) {
+  const details=openingDetails(opening);
+  $('opening-title').textContent=`${opening.eco} ${opening.title}`;
+  $('opening-catalog-name').textContent=opening.name;
+  $('opening-catalog-name').hidden=opening.name===opening.title;
+  $('opening-match').textContent=opening.match==='position' ? '현재 국면에서 확인'
+    : opening.match==='theory' ? '등록 수순에서 확인한 오프닝 계열'
+    : `마지막으로 확인된 오프닝 국면 · ${opening.matchedMove??'시작 국면'}`;
+  $('opening-summary').textContent=opening.summary??'';
+  $('opening-summary').hidden=!opening.summary;
+  $('opening-white-plan').textContent=opening.white??'';
+  $('opening-black-plan').textContent=opening.black??'';
+  $('opening-plans').hidden=!opening.white;
+  $('opening-line').textContent=opening.pgn;
+  $('opening-purpose').textContent=`${details.notation} · ${details.purpose}`;
+  $('opening-next').hidden=!details.continuations.length;
+  $('opening-next-moves').replaceChildren(...details.continuations.map(move=>{
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='button outline';
+    button.textContent=move.san;
+    button.setAttribute('aria-label',`${move.san} 자유 탐색`);
+    button.onclick=()=>{
+      $('opening-dialog').close();
+      playMove(move.uci);
+    };
+    return button;
+  }));
+}
+
 function renderAnalysis() {
   const result = shownResult();
   const full=currentGameReview();
   const busy = !!full || !!state.mode && state.mode!=='explanation';
   $('engine-status-dot').className = `status-dot${state.error ? ' error' : busy ? ' busy' : ''}`;
-  $('engine-name').textContent = ENGINES[selectedEngine].name;
+  $('engine-name').textContent = engineName(activeEngine());
   $('engine-settings-open').title = `엔진 및 성능 설정 · ${performanceOptions.threadMode==='auto'?'자동 ':''}${performanceOptions.threads}개 동시 작업 · ${performanceOptions.multipv} 라인 · ${performanceOptions.hash} MB`;
   if (!busy) $('engine-download').hidden = true;
+  renderOpening();
   renderCoach();
   $('arrow-label').textContent=state.line?.kind==='pv'?'다음 재생 수 표시':'추천 수 표시';
   $('show-arrow').setAttribute('aria-label',$('arrow-label').textContent);
@@ -676,25 +775,28 @@ function renderInsightDetail({game,index,insight,before,after}) {
   const section = (kind,title,line,fact) => {
     const selected = state.line?.reviewIndex === index && state.line.reviewKind === kind;
     const full=selected && state.line.reviewScope==='full';
-    const coreLabel=kind==='sacrifice'?'희생 수락 예시':kind==='response'?'상대 응수':'최선의 수';
+    const coreLabel=coachBranchLabel(kind,insight,move);
     const materialNote=kind==='response'?insight.materialFact||line.focus.note:line.focus.note;
-    return `<section class="insight-line${selected ? ' selected-line' : ''}"><h3>${title}${selected ? `<span class="insight-selected">${full?'전체 수순 탐색':'핵심 장면 탐색'}</span>` : ''}</h3><p>${escape(fact || '저장된 분석에 탐색 가능한 수순이 없습니다. 이 국면을 다시 분석해 주세요.')}</p>${line.moves.length ? `<div class="insight-actions"><button class="button outline" data-insight-play="${kind}" data-insight-scope="core" aria-pressed="${selected&&!full}">${coreLabel} 보기 · ${line.focus.length}번 이동</button>${line.moves.length>line.focus.length?`<button class="text-button insight-full" data-insight-play="${kind}" data-insight-scope="full" aria-pressed="${full}">전체 예상 수순 보기 · ${line.moves.length}번 이동</button>`:''}</div>${materialNote?`<p class="insight-note">${escape(materialNote)}</p>`:''}${kind==='response'&&insight.riskFact?`<p class="insight-risk">장기 예상: ${escape(insight.riskFact)}</p>`:''}` : ''}</section>`;
+    const risk=kind==='response'&&insight.riskFact!==fact?insight.riskFact:'';
+    return `<section class="insight-line${selected ? ' selected-line' : ''}"><h3>${title}${selected ? `<span class="insight-selected">${full?'전체 수순 탐색':'핵심 장면 탐색'}</span>` : ''}</h3><p>${escape(fact || '저장된 분석에 탐색 가능한 수순이 없습니다. 이 국면을 다시 분석해 주세요.')}</p>${line.moves.length ? `<div class="insight-actions"><button class="button outline" data-insight-play="${kind}" data-insight-scope="core" aria-pressed="${selected&&!full}">${coreLabel} 보기 · ${line.focus.length}번 이동</button>${line.moves.length>line.focus.length?`<button class="text-button insight-full" data-insight-play="${kind}" data-insight-scope="full" aria-pressed="${full}">전체 예상 수순 보기 · ${line.moves.length}번 이동</button>`:''}</div>${materialNote?`<p class="insight-note">${escape(materialNote)}</p>`:''}${risk?`<p class="insight-risk">${escape(risk)}</p>`:''}` : ''}</section>`;
   };
-  setInsightContent(`${insight.kind==='move'?`<p class="insight-purpose">${escape(insight.summary || insight.reason)}</p>`:''}${insight.sacrifice?section('sacrifice','상대가 희생을 받아들이면',insight.sacrifice,insight.sacrificeFact):''}${section('response',insight.grade.severity>=1?'상대가 이용하는 수':'상대의 최선 응수',insight.response,insight.responseFact)}${insight.grade.severity>=1?section('alternative','대신 둘 수 있었던 수',insight.alternative,insight.alternativeFact):''}${insight.reason && insight.kind!=='move' ? `<details class="insight-more"><summary>원래 리뷰의 판정 근거</summary><p>${escape(insight.reason)}</p></details>` : ''}`);
+  const showAlternative=insight.alternative.moves.length && (insight.grade.severity>=1 || insight.alternative.pv[0]!==uciMove(move) || state.line?.reviewKind==='alternative');
+  const offerTitle=insight.grade.evidence?.kind==='queen-tempo'?'상대가 기물을 잡으면':'상대가 희생을 받아들이면';
+  setInsightContent(`${insight.kind==='move'?`<p class="insight-purpose">${escape(insight.summary || insight.reason)}</p>`:''}${insight.sacrifice?section('sacrifice',offerTitle,insight.sacrifice,insight.sacrificeFact):''}${section('response',insight.grade.severity>=1?'상대가 이용하는 수':'상대의 최선 응수',insight.response,insight.responseFact)}${showAlternative?section('alternative',coachBranchLabel('alternative',insight,move),insight.alternative,insight.alternativeFact):''}${insight.reason && insight.kind!=='move' ? `<details class="insight-more"><summary>원래 리뷰의 판정 근거</summary><p>${escape(insight.reason)}</p></details>` : ''}`);
 }
 
-function startInsight(kind,scope='core') {
+function startInsight(kind,scope='core',focusButton=$('study-play')) {
   if (!insightContext || state.game !== insightContext.game || !['response','alternative','sacrifice'].includes(kind)) return;
   if(selectedEngine!==REVIEW_ENGINE_ID) {
     void analyzeGame();
     toast('Stockfish 19 Lite로 리뷰를 시작합니다. 완료 후 수 설명을 확인하세요.');
     return;
   }
-  const source=kind==='alternative'?insightContext.before:kind==='sacrifice'
-    ?insightContext.after.moveReview?.sacrificeReview?.branches?.[0]:assessedMoveResult(insightContext.before,insightContext.after,state.game.moves[insightContext.index-1],{moves:state.game.moves,moveIndex:insightContext.index-1});
+  const source=insightContext.insight.grade.evidence?.branches[kind]||(kind==='alternative'?insightContext.before:kind==='sacrifice'
+    ?insightContext.after.moveReview?.sacrificeReview?.branches?.[0]:assessedMoveResult(insightContext.before,insightContext.after,state.game.moves[insightContext.index-1],{moves:state.game.moves,moveIndex:insightContext.index-1}));
   const options=explanationOptions(Number($('depth').value),source?.depth,{...performanceOptions,threads:1});
-  const engineKey=`sf19:${selectedEngine}:${performanceOptions.hash}:1`;
-  const cached=explanationSearch.get(insightContext,kind,options,engineKey);
+  const engineKey=`sf19:${activeEngine()}:${performanceOptions.hash}:1`;
+  const cached=source?.exactMate?null:explanationSearch.get(insightContext,kind,options,engineKey);
   const updated=cached && refineInsight(insightContext,kind,cached);
   const context=updated?{...insightContext,insight:updated}:insightContext;
   const line = createInsightLine(context,kind,scope);
@@ -702,8 +804,8 @@ function startInsight(kind,scope='core') {
   line.explanationSnapshot=true;
   line.graphCompletion=scope==='full';
   if(updated)line.appliedRefinement=cached;
-  line.explanationRequest={kind,options,engineKey};
-  line.refinementStatus=cached?(updated?`심층 확인 완료 · 깊이 ${cached.depth}${cached.goalReached?'':' · 시간 내 도달 깊이'}`:'시간 내 추가 깊이에 도달하지 못해 기존 설명을 유지합니다'):'';
+  if(!line.exactMate)line.explanationRequest={kind,options,engineKey};
+  line.refinementStatus=line.exactMate?'엔드게임 · 메이트까지 확인':cached?(updated?`심층 확인 완료 · 깊이 ${cached.depth}${cached.goalReached?'':' · 시간 내 도달 깊이'}`:'현재 판정의 근거 수순을 유지합니다'):'';
   line.seek(1);
   pausePlayback(); stopJob();
   coachExpanded=null;
@@ -714,10 +816,10 @@ function startInsight(kind,scope='core') {
   state.error=null;
   completeContinuation(line);
   renderAll();
-  if (!cached) void deepenExplanation(context,kind,options,engineKey,line);
-  document.querySelector('.workspace').scrollIntoView({block:'start',behavior:'instant'});
-  $('study-play').focus({preventScroll:true});
-  const label=kind==='response'?'상대 응수':kind==='alternative'?'대안':'희생 수락 예시';
+  if (!cached && !line.exactMate) void deepenExplanation(context,kind,options,engineKey,line);
+  if(focusButton===$('study-play'))document.querySelector('.workspace').scrollIntoView({block:'start',behavior:'instant'});
+  focusButton.focus({preventScroll:true});
+  const label=coachBranchLabel(kind,insightContext.insight,state.game.moves[insightContext.index-1]);
   toast(`${label} ${scope==='full'?'전체':'핵심'} 수순 ${line.steps.length}번 이동을 열었습니다. 재생 버튼으로 이어서 볼 수 있습니다.`);
 }
 
@@ -810,7 +912,7 @@ function renderChart() {
   $('chart-last').textContent = count>1 ? `${count-1}번 이동` : '현재 국면';
   $('chart-status').textContent = graph
     ? `수순 평가 ${graph.completed} / ${graph.total} 국면 · ${graph.status==='complete'?'완료':graph.status==='error'?'일부 분석 실패':'분석 중'}`
-    : branch?.explanationSnapshot ? `설명 수순 · 근거 깊이 ${branch.sourceDepth}`
+    : branch?.explanationSnapshot ? (Number.isInteger(branch.sourceDepth)?`설명 수순 · 근거 깊이 ${branch.sourceDepth}`:'설명 수순 · 합법 응수 확인')
     : `${evaluationSide()} 기준 · ${state.editor ? '배치 편집 중' : currentGameReview() ? branch ? '자유 탐색 우선 · 원본 기보 분석도 계속' : '전체 대국 분석 중' : results.size===count ? '분석 완료' : `${results.size}/${count} 국면 분석`}`;
   $('chart-status').title = evaluationHint();
   $('chart-empty').textContent=branch?.graphCompletion
@@ -857,7 +959,7 @@ function renderReview(grades = gameGrades()) {
     if (grade) { counts[move.color][grade.key]++; reviewed++; if (grade.severity >= 2) critical.push({ index:i+1,move,...grade }); }
   });
   if (!reviewed) { $('review-content').innerHTML = '<div class="summary-empty">전체 대국 분석 후 수별 분류가 표시됩니다.</div>'; return; }
-  $('review-content').innerHTML = `<div class="summary-counts">${['w','b'].map(color => `<div class="summary-player"><h4>${color === 'w' ? '♔' : '♚'} ${escape(state.game.headers[color === 'w' ? 'White' : 'Black'] || (color === 'w' ? '백' : '흑'))}</h4>${Object.entries(MOVE_GRADES).map(([key,{label,symbol}]) => `<div class="summary-stat"><span><i class="grade-icon ${key}" aria-hidden="true">${symbol}</i>${label}</span><b>${counts[color][key]}</b></div>`).join('')}</div>`).join('')}</div><p class="review-explanation">${reviewed} / ${state.game.moves.length}번 이동 분류 완료 · ${[...state.results.values()].some(r=>r.overview)?'빠른 검토 포함':'정밀 검토'}</p><details class="grading-guide"><summary>수 분류 기준</summary><p>${GRADING_BASIS}</p><p>탁월수: 합법적인 교환에서 기물을 내줄 수 있지만 유리하거나 대등한 평가를 유지한 좋은 희생입니다. 다른 기물을 내주거나 이미 공격받던 기물을 계속 내주는 경우에는 수락 분기를 추가로 검증합니다. 희생 없는 대안으로 이미 쉽게 이기는 국면은 제외합니다. 훌륭한 수: 같은 깊이의 다른 후보보다 예상 승점을 10%p 이상 지킨 최선의 수로, 단순 되잡기와 유일한 합법 수는 제외합니다. 놓친 기회: 상대의 뚜렷한 실수로 생긴 공격·방어 기회를 살리지 못한 경우. 이론: 공개 오프닝 목록에 등록된 수순과 일치한 수입니다.</p><p>탁월수·훌륭한 수·놓친 기회의 세부 조건은 앱 자체 추정이며, Chess.com의 비공개 레이팅별 판정과 일치하지 않을 수 있습니다. 이론은 등록된 수순에 한하며 모든 오프닝을 포함하지는 않습니다.</p><p>최선수와 실전 수는 같은 출발 국면에서 비교합니다. 그래프 점수는 각 국면을 독립적으로 분석한 값입니다. 예상 승점은 두는 쪽의 폰 단위 평가를 1 ÷ (1 + exp(−평가 ÷ 2.5))로 환산합니다. 체크메이트는 0 또는 1로 계산합니다.</p><p><a href="https://support.chess.com/en/articles/8572705-how-are-moves-classified-what-is-a-blunder-or-brilliant-etc" target="_blank" rel="noopener noreferrer">Chess.com 공식 분류 설명</a> · <a href="https://github.com/lichess-org/chess-openings" target="_blank" rel="noopener noreferrer">오프닝 자료 · CC0</a></p></details>${critical.length ? '<h3>다시 살펴볼 수</h3>' : ''}${critical.sort((a,b) => b.pointsLoss-a.pointsLoss).slice(0,5).map(item => `<button class="critical-button" data-review-index="${item.index}"><span>${escape(item.move.before.split(' ')[5])}${item.move.color === 'w' ? '.' : '...'} ${escape(item.move.san)} <small>(${item.move.color === 'w' ? '백' : '흑'})</small></span><span>${item.label} ↗</span></button>`).join('')}`;
+  $('review-content').innerHTML = `<div class="summary-counts">${['w','b'].map(color => `<div class="summary-player"><h4>${color === 'w' ? '♔' : '♚'} ${escape(state.game.headers[color === 'w' ? 'White' : 'Black'] || (color === 'w' ? '백' : '흑'))}</h4>${Object.entries(MOVE_GRADES).map(([key,{label,symbol}]) => `<div class="summary-stat"><span><i class="grade-icon ${key}" aria-hidden="true">${symbol}</i>${label}</span><b>${counts[color][key]}</b></div>`).join('')}</div>`).join('')}</div><p class="review-explanation">${reviewed} / ${state.game.moves.length}번 이동 분류 완료 · ${[...state.results.values()].some(r=>r.overview)?'빠른 검토 포함':'정밀 검토'}</p><details class="grading-guide"><summary>수 분류 기준</summary><p>${GRADING_BASIS}</p><p>기물을 내주고도 좋은 평가를 유지할 때 탁월수를 검토합니다. 희생 없이 이미 쉽게 이길 수 있는 국면은 제외합니다. 단순 되잡기나 유일한 합법 수는 훌륭한 수에서 제외합니다. 상대의 뚜렷한 실수로 생긴 공격·방어 기회를 살리지 못하면 놓친 기회로 분류할 수 있습니다. 이론 수는 공개 오프닝 목록에 등록된 수순을 따릅니다.</p><p>탁월수·훌륭한 수·놓친 기회의 세부 조건은 앱 자체 추정이며, Chess.com의 비공개 레이팅별 판정과 일치하지 않을 수 있습니다. 이론은 등록된 수순에 한하며 모든 오프닝을 포함하지는 않습니다.</p><p>최선수와 실전 수는 같은 출발 국면에서 비교합니다. 그래프 점수는 각 국면을 독립적으로 분석한 값입니다. 예상 승점은 두는 쪽의 폰 단위 평가를 1 ÷ (1 + exp(−평가 ÷ 2.5))로 환산합니다. 체크메이트는 0 또는 1로 계산합니다.</p><p><a href="https://support.chess.com/en/articles/8572705-how-are-moves-classified-what-is-a-blunder-or-brilliant-etc" target="_blank" rel="noopener noreferrer">Chess.com 공식 분류 설명</a> · <a href="https://github.com/lichess-org/chess-openings" target="_blank" rel="noopener noreferrer">오프닝 자료 · CC0</a></p></details>${critical.length ? '<h3>다시 살펴볼 수</h3>' : ''}${critical.sort((a,b) => b.pointsLoss-a.pointsLoss).slice(0,5).map(item => `<button class="critical-button" data-review-index="${item.index}"><span>${escape(item.move.before.split(' ')[5])}${item.move.color === 'w' ? '.' : '...'} ${escape(item.move.san)} <small>(${item.move.color === 'w' ? '백' : '흑'})</small></span><span>${item.label} ↗</span></button>`).join('')}`;
 }
 
 function renderResults() {
@@ -865,6 +967,14 @@ function renderResults() {
   renderAnalysis(); renderMoves(false,grades); renderChart(); renderReview(grades); renderStudy();
 }
 function renderAll() { renderBoard(); renderResults(); }
+
+$('opening-open').onclick=()=>{
+  const opening=openingView?.opening;
+  if (!opening) return;
+  renderOpeningDialog(opening);
+  $('opening-dialog').showModal();
+};
+$('opening-close').onclick=()=>$('opening-dialog').close();
 
 function pausePlayback() {
   stepNavigation.cancel();
@@ -970,7 +1080,7 @@ function playMove(uci) {
     delete line.graphAnalysis;
     studyScenes.discard();
     line.kind = 'manual';
-    for(const key of ['title','reviewKind','reviewScope','fullLength','focusNote','explanationSnapshot','refinementStatus','pendingRefinement','appliedRefinement','explanationRequest'])delete line[key];
+    for(const key of ['title','reviewKind','reviewScope','fullLength','focusNote','focusLength','focusResult','explanationSnapshot','refinementStatus','pendingRefinement','appliedRefinement','explanationRequest'])delete line[key];
     state.line = line; state.selected = null; state.error = null; state.tab = 'study';
     completeContinuation(line);
     renderAll(); scheduleAnalysis();
@@ -1155,14 +1265,15 @@ function setGame(game, saved = null) {
   stopContinuation();
   studyScenes.discard();
   pausePlayback(); stopGameReview(); stopJob(); state.game = game; state.index = game.moves.length; state.results = new Map(); state.line = null; state.editor = null; state.selected = null; state.error = null;
+  state.flipped = game.startFlipped ?? false;
   selectedEngine=REVIEW_ENGINE_ID;
   if(saved){
     state.index=Math.min(game.moves.length,Math.max(0,Number(saved.index)||0));
     selectedEngine=REVIEW_ENGINE_ID;performanceOptions=normalizePerformance(saved.performance,maxThreads,logicalCores);
     if (saved.analysisVersion!==2) performanceOptions.reviewMode='precise';
     if(settings[saved.depth])$('depth').value=saved.depth;
-    state.results=restoreResults(saved,game.positions.length,ENGINES[selectedEngine].name);
-    for(const [index,result] of state.results)if(!isCached(result))state.results.delete(index);
+    state.results=restoreResults(saved,game.positions.length,engineName(activeEngine()));
+    for(const [index,result] of state.results)if(!isCached(result,index))state.results.delete(index);
   }
   $('move-filter').value='0';$('move-side').value='all';
   $('editor-panel').hidden=true;
@@ -1181,8 +1292,13 @@ window.addEventListener('blur',()=>insightActions.cancelHold());
 window.addEventListener('pagehide',()=>insightActions.cancelHold());
 $('insight-content').addEventListener('click',event=>{const button=event.target.closest('[data-insight-play]');if(button)startInsight(button.dataset.insightPlay,button.dataset.insightScope);});
 $('coach-explain').onclick=openCoachExplanation;
+$('coach-branches').onclick=event=>{
+  const button=event.target.closest('[data-coach-branch]');
+  if(button && button.getAttribute('aria-pressed')!=='true')startInsight(button.dataset.coachBranch,'core',button);
+};
 $('coach-prev').onclick=()=>{if(state.line)seekLine(state.line.cursor-1);};
 $('coach-next').onclick=()=>{if(state.line)seekLine(state.line.cursor+1);};
+$('coach-end').onclick=()=>{if(state.line)seekLine(state.line.focusLength??state.line.steps.length);};
 $('coach-done').onclick=closeCoachExplanation;
 $('study-review').onclick=()=>{const index=state.line?.reviewIndex;if(index!=null)navigate(index);};
 $('promotion-options').addEventListener('click', event => { const button = event.target.closest('[data-promote]'); if (button && pendingPromotion) { const { from,to } = pendingPromotion; pendingPromotion = null; $('promotion-dialog').close(); playMove(from+to+button.dataset.promote); } });
@@ -1202,7 +1318,11 @@ $('analyze-game').onclick = () => {
 $('restart-game').onclick = () => analyzeGame(true);
 $('depth').onchange = () => { pausePlayback();stopContinuation();stopGameReview();stopJob();leaveExplanationSnapshot();studyScenes.invalidate();state.results.clear();state.line?.results.clear();insightContext=null;renderAll();persist();scheduleAnalysis(!state.line); };
 $('engine-settings-open').onclick = () => {
-  $('engine-choice').value = selectedEngine;
+  $('engine-choice').disabled = state.game.expandedSetup;
+  $('engine-choice').value = activeEngine();
+  $('engine-choice-note').textContent=state.game.expandedSetup
+    ?'이 기보는 일반 체스보다 많은 기물을 배치해 Fairy-Stockfish로 분석합니다.'
+    :'리뷰와 전구 설명은 Stockfish 19 Lite를 사용합니다. 정식판은 현재 국면 분석과 자유 탐색에서 선택할 수 있습니다.';
   $('settings-depth').value = $('depth').value;
   $('settings-time').value = performanceOptions.movetime;
   $('settings-review').value = performanceOptions.reviewMode;
@@ -1220,11 +1340,11 @@ $('engine-settings-close').onclick = () => $('engine-settings-dialog').close();
 $('engine-settings-cancel').onclick = () => $('engine-settings-dialog').close();
 $('engine-settings-form').onsubmit = event => {
   event.preventDefault();
-  const nextEngine = engineId($('engine-choice').value);
+  const nextEngine = state.game.expandedSetup?selectedEngine:engineId($('engine-choice').value);
   const nextDepth = Number($('settings-depth').value);
   const threadChoice=$('settings-threads').value;
   const nextPerformance = normalizePerformance({reviewMode:$('settings-review').value,movetime:Number($('settings-time').value),multipv:Number($('settings-lines').value),hash:Number($('settings-hash').value),threadMode:threadChoice==='auto'?'auto':'manual',threads:Number(threadChoice)}, maxThreads,logicalCores);
-  const changed = configKey() !== analysisKey(nextEngine,nextDepth,nextPerformance) || nextPerformance.reviewMode !== performanceOptions.reviewMode;
+  const changed = configKey() !== analysisKey(activeEngine(nextEngine),nextDepth,nextPerformance) || nextPerformance.reviewMode !== performanceOptions.reviewMode;
   const schedulingOnly=!changed && (nextPerformance.threads!==performanceOptions.threads
     ||nextPerformance.threadMode!==performanceOptions.threadMode);
   const explanationOnly=!changed && nextPerformance.movetime!==performanceOptions.movetime;
@@ -1322,7 +1442,7 @@ $('editor-cancel').onclick=()=>{
 };
 $('editor-apply').onclick=()=>{
   try {
-    const chess=editedPosition(state.editor.board,state.editor.turn);
+    const chess=editedPosition(state.editor.board,state.editor.turn,{setupChess:state.game.expandedSetup});
     stopContinuation();
     studyScenes.discard();
     state.line=new AnalysisLine(chess); state.line.kind='edited'; state.editor=null; state.selected=null; state.tab='study';
@@ -1408,7 +1528,7 @@ function openPgn(text, title='원본 대국 PGN', filename='chess-review.pgn') {
   pausePlayback();renderStudy();
   exportFilename=filename;$('pgn-title').textContent=title;$('pgn-content').value=text;$('pgn-dialog').showModal();
 }
-$('export').onclick=()=>openPgn(exportPgn(state.game,state.results));
+$('export').onclick=()=>openPgn(exportPgn(state.game,state.results,engineName(activeEngine())));
 $('export-line').onclick=()=>{if(state.line)openPgn(exportLine(state.line,state.game.headers),'탐색 수순 PGN','chess-variation.pgn');};
 $('copy-line').onclick=async()=>{
   if(!state.line)return;
@@ -1451,10 +1571,21 @@ $('library-save-form').addEventListener('submit',event=>{
     localStorage.setItem(LIBRARY,JSON.stringify(games));$('library-message').textContent='대국과 현재까지의 분석을 저장했습니다.';renderLibrary();
   }catch(error){$('library-message').textContent=error.name==='QuotaExceededError'?'브라우저 저장 공간이 부족합니다. PGN으로 저장해 주세요.':error.message;}
 });
-$('library-list').addEventListener('click',event=>{
+let pendingLibraryOpen = null;
+$('library-list').addEventListener('click',async event=>{
   const open=event.target.closest('[data-library-open]'),remove=event.target.closest('[data-library-delete]');
   try {
-    if(open){const game=readLibrary().find(item=>item.id===open.dataset.libraryOpen);if(game){const parsed=parseGame(game.snapshot.input,game.snapshot.kind);setGame(parsed,game.snapshot);$('library-dialog').close();}}
+    if(open){
+      const game=readLibrary().find(item=>item.id===open.dataset.libraryOpen);
+      if(!game)return;
+      pendingLibraryOpen=open;
+      $('library-message').textContent='기보를 불러오는 중입니다.';
+      const parsed=await loadSavedGame(game.snapshot);
+      if(pendingLibraryOpen!==open||!$('library-dialog').open||!open.isConnected)return;
+      pendingLibraryOpen=null;
+      setGame(parsed,game.snapshot);
+      $('library-dialog').close();
+    }
     if(remove){const games=readLibrary();const index=games.findIndex(item=>item.id===remove.dataset.libraryDelete);if(index>=0){const [removed]=games.splice(index,1);localStorage.setItem(LIBRARY,JSON.stringify(games));removedGame={index,game:removed};$('library-message').textContent='기보를 삭제했습니다. 아래에서 취소할 수 있습니다.';renderLibrary();}}
   }catch(error){$('library-message').textContent=error.message;}
 });
@@ -1514,14 +1645,10 @@ window.addEventListener('resize',sizeNotation);
 window.addEventListener('scroll',sizeNotation,{passive:true});
 const notationResize = new ResizeObserver(sizeNotation);
 for (const element of [boardColumn,$('chart-dock'),document.querySelector('.engine-card'),$('study-panel')]) notationResize.observe(element);
-const onlineGameId=new URL(location.href).searchParams.get('onlineGame');
 let onlineLoaded=false;
-if(onlineGameId&&/^[a-f0-9]{32}$/.test(onlineGameId)){
+if(isOnlineGameId(onlineGameId)){
   try{
-    const response=await fetch('/api/play/games/'+onlineGameId,{cache:'no-store'}),data=await response.json();
-    if(!response.ok)throw new Error(data.error||'경기 기록을 불러오지 못했습니다.');
-    if(data.game.status!=='finished'||!data.game.pgn)throw new Error('끝난 대국만 분석할 수 있습니다.');
-    const game=parseGame(data.game.pgn),saved=matchingOnlineSnapshot(game,snapshotCurrent());
+    const game=await loadOnlineGame(onlineGameId),saved=matchingOnlineSnapshot(game,snapshotCurrent());
     setGame(game,saved);onlineLoaded=true;
     toast(saved?'경기 기록과 저장된 분석을 불러왔습니다.':'경기 기록을 불러왔습니다. 분석을 시작합니다.');
   }catch(error){toast(error.message,true);}

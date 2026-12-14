@@ -1,0 +1,14 @@
+{
+  "repository": "https://github.com/JeffML/eco.json",
+  "license": "MIT",
+  "notice": "ECO-JSON-LICENSE.txt",
+  "blobs": {
+    "ecoA.json": "5e731ee4d7b86bc24a5ef57273649787aa90d3f3",
+    "ecoB.json": "d66c36f170843c9a4d409efeb202cecf08faa725",
+    "ecoC.json": "d9d7a8af8e92be872db6328dc43fbed7618e7e21",
+    "ecoD.json": "d6905ce1ea44624887a8c4f56e61e1a4e25773f0",
+    "ecoE.json": "c1e40a85bcec37bc2ccb6c6c0b45ce3716c936bc"
+  },
+  "retrieved": "2026-12-12",
+  "format": "Source, ECO, move sequence and final FEN. Only factual lines outside the eco_tsv source already covered by the main book are included."
+}

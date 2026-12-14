@@ -3,6 +3,27 @@ const RECORDINGS={
   move:new URL('../sounds/chess-move.wav',import.meta.url).href,
   capture:new URL('../sounds/chess-capture.wav',import.meta.url).href,
 };
+const CUE_NOTES={
+  장군:[392,523],
+  외통:[523,392,262],
+  빅장:[330,330],
+};
+
+function makeCue(context,notes){
+  const sampleRate=context.sampleRate;
+  const noteLength=Math.round(sampleRate*.14),gap=Math.round(sampleRate*.025);
+  const buffer=context.createBuffer(1,notes.length*(noteLength+gap),sampleRate);
+  const samples=buffer.getChannelData(0);
+  for(const [note,frequency] of notes.entries()){
+    for(let frame=0;frame<noteLength;frame++){
+      const time=frame/sampleRate;
+      const envelope=Math.min(time/.008,1)*Math.pow(1-frame/noteLength,2);
+      const phase=2*Math.PI*frequency*time;
+      samples[note*(noteLength+gap)+frame]=envelope*(Math.sin(phase)*.65+Math.sin(phase*2)*.15);
+    }
+  }
+  return buffer;
+}
 
 // Polling, request responses, undo, and opening an existing game are silent.
 export function hasNewConfirmedMove(previous,next) {
@@ -14,9 +35,10 @@ export function hasNewConfirmedMove(previous,next) {
 export class MoveSounds {
   constructor({host=globalThis,button=null}={}) {
     this.host=host; this.button=button; this.enabled=true; this.context=null;
-    this.files=new Map(); this.buffers=new Map(); this.active=null; this.revision=0;
+    this.files=new Map(); this.buffers=new Map(); this.active=null; this.utterance=null; this.revision=0;
     try { this.enabled=host.localStorage?.getItem(STORAGE)!=='off'; } catch {}
     this.Audio=host.AudioContext||host.webkitAudioContext;
+    host.speechSynthesis?.getVoices?.();
     // Download early, then decode during the first user gesture to avoid move latency.
     if(this.Audio)for(const capture of [false,true])void this.file(capture).catch(()=>{});
     this.unlock=()=>{void this.prepare().then(ready=>{
@@ -75,20 +97,42 @@ export class MoveSounds {
     this.buffers.set(capture,pending);return pending;
   }
   stop() {
+    if(this.utterance){
+      this.utterance=null;
+      this.host.speechSynthesis.cancel();
+    }
     if(!this.active)return;
     try{this.active.source.stop();}catch{}
     this.active.source.disconnect();this.active.gain.disconnect();this.active=null;
   }
-  async play(move={}) {
+  announce(cue) {
+    const {speechSynthesis,SpeechSynthesisUtterance}=this.host;
+    if(!speechSynthesis||!SpeechSynthesisUtterance)return false;
+    try{
+      const voice=speechSynthesis.getVoices().find(voice=>voice.localService&&/^ko(?:[-_]|$)/i.test(voice.lang));
+      if(!voice)return false;
+      const utterance=new SpeechSynthesisUtterance(cue);
+      utterance.lang='ko-KR';
+      utterance.voice=voice;
+      utterance.volume=.75;
+      utterance.onend=utterance.onerror=()=>{if(this.utterance===utterance)this.utterance=null;};
+      speechSynthesis.speak(utterance);
+      this.utterance=utterance;
+      return true;
+    }catch{return false;}
+  }
+  async play(move={}, {cue}={}) {
     const revision=++this.revision;
     if(!await this.prepare()||!this.enabled||revision!==this.revision)return false;
     try {
-      const buffer=await this.buffer(!!move.captured);
+      const special=Object.hasOwn(CUE_NOTES,cue);
+      if(special&&!this.buffers.has(cue))this.buffers.set(cue,makeCue(this.context,CUE_NOTES[cue]));
+      const buffer=special?this.buffers.get(cue):await this.buffer(!!move.captured);
       if(!this.enabled||revision!==this.revision)return false;
       this.stop();
       const source=this.context.createBufferSource(),gain=this.context.createGain();
       source.buffer=buffer;
-      gain.gain.setValueAtTime(.6,this.context.currentTime);
+      gain.gain.setValueAtTime(special&&this.announce(cue) ? .35 : .6,this.context.currentTime);
       source.connect(gain);gain.connect(this.context.destination);
       this.active={source,gain};
       source.onended=()=>{source.disconnect();gain.disconnect();if(this.active?.source===source)this.active=null;};

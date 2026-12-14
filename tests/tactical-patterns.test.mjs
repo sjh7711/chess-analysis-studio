@@ -52,7 +52,7 @@ test('a checking rook identifies the king and rear rook, without promising that 
   const result=unchanged(move);
   assert.deepEqual(result.skewers,[{color:'w',attackerSquare:'h6',attackerType:'r',kingSquare:'g6',targetSquare:'d6',targetType:'r'}]);
   const caption=describeMove(move,null,null).text;
-  assert.match(caption,/h6의 룩.*체크.*g6의 왕 뒤 d6의 룩.*같은 공격선/);
+  assert.match(caption,/h6의 룩.*체크.*g6의 왕 뒤 d6의 룩을 노리는 스큐어/);
   assert.doesNotMatch(caption,/반드시|강제로|잡을 수밖에|잃습니다|얻습니다/);
   const reply=new Chess(move.after);reply.move('Kg7');
   assert.equal(reply.move('Rxd6').captured,'r');

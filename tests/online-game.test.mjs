@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, readdirSync } from 'node:fs';
 import { handleGameRequest } from '../online/game-service.mjs';
+import { choosePuzzle } from '../online/puzzle-duel.mjs';
 import { Chess } from '../node_modules/chess.js/dist/esm/chess.js';
+import { parseGame } from '../src/chess-core.js';
 import {tokenHash} from '../online/auth-service.mjs';
+import puzzleCatalog from '../online/puzzle-catalog.json' with {type:'json'};
 
 function fixture(){
   let time=1_800_000_000_000;
@@ -23,8 +26,615 @@ function fixture(){
   const players=async()=>{for(const [user,nickname] of [['alice','알리스'],['bob','보브'],['eve','관전자']])sqlite.prepare('INSERT OR IGNORE INTO players VALUES (?,?,?,?)').run(user,nickname,tokenHash(user).slice(0,12).toUpperCase(),time);};
   const start=async(mode='invite',timeControl='10')=>{await players();const bob=await call('bob','me');const made=await call('alice','games',{mode,color:'w',timeControl,friendCode:bob.profile.friendCode});assert.equal(made.status,201);const joined=await call('bob','games/'+made.game.id+'/join',{},mode==='invite'?{'x-invite-token':made.game.inviteToken}:{});assert.equal(joined.status,200);return made.game.id;};
   const action=async(user,id,body)=>{const current=await call(user,'games/'+id);return call(user,'games/'+id+'/action',{revision:current.game.revision,...body});};
-  return {sqlite,db,call,players,start,action,tick:ms=>{time+=ms;}};
+  return {sqlite,db,call,players,start,action,now:()=>time,tick:ms=>{time+=ms;}};
 }
+
+function seedRetiredRoom(f,i,status,{
+  mode='friend',guest=status==='waiting'?null:'bob',target=mode==='friend'?'bob':null,
+  createdAt=f.now(),updatedAt=createdAt,
+  stateJson,
+}={}) {
+  const id=(0x8000+i).toString(16).padStart(32,'0'),inviteToken='legacy-omok-invitation';
+  const result=status==='finished'?{
+    moves:['h8','a15','i8','c15','j8','e15','k8','g15','l8'],
+    result:'1-0',reason:'오목 완성',winningLine:['h8','i8','j8','k8','l8'],
+  }:{moves:status==='waiting'?[]:['h8','o15'],result:'*',reason:null};
+  const state={variant:'omok',ruleSet:'renju',mode,hostName:'알리스',whiteUser:'alice',blackUser:guest,whiteName:'알리스',blackName:'보브',
+    ...result,
+    request:null,inviteToken,timeControl:'10',clock:{initial:600000,increment:0,white:600000,black:600000,startedAt:status==='active'?createdAt:null}};
+  f.sqlite.prepare('INSERT INTO games (id,owner_user,guest_user,target_user,status,revision,state_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(id,'alice',guest,target,status,3,stateJson??JSON.stringify(state),createdAt,updatedAt);
+  return {id,inviteToken};
+}
+
+test('a selected puzzle difficulty stays with the friend invitation and link invitation',async()=>{
+  const f=fixture();await f.players();
+  const {profile}=await f.call('bob','me');
+  const create={variant:'puzzle',mode:'friend',friendCode:profile.friendCode};
+  for(const difficulty of [undefined,'expert',['easy'],'constructor']){
+    assert.equal((await f.call('alice','games',{...create,difficulty})).status,400);
+  }
+  for(const puzzleTarget of [null,0,2,4,6,'3',[3]]){
+    assert.equal((await f.call('alice','games',{...create,difficulty:'easy',puzzleTarget})).status,400);
+  }
+  const made=await f.call('alice','games',{...create,difficulty:'easy',timeControl:'10'});
+  assert.equal(made.status,201);
+  assert.equal(made.game.difficulty,'easy');
+  assert.equal(made.game.puzzleTarget,1);
+  assert.equal(made.game.timeControl,undefined);
+  assert.equal(made.game.fen,undefined);
+  const inbox=await f.call('bob','invitations');
+  assert.equal(inbox.invitations[0].difficulty,'easy');
+  assert.equal(inbox.recentInvitations[0].variant,'puzzle');
+  assert.equal((await f.call('eve',`games/${made.game.id}`)).status,404);
+
+  const link=(await f.call('alice','games',{variant:'puzzle',mode:'invite',difficulty:'extreme',puzzleTarget:5})).game;
+  const route=`games/${link.id}`,headers={'x-invite-token':link.inviteToken};
+  assert.equal((await f.call('bob',route)).status,404);
+  const invited=(await f.call('bob',route,undefined,headers)).game;
+  assert.equal(invited.difficulty,'extreme');
+  assert.equal(invited.puzzleTarget,5);
+  assert.equal(invited.goal,undefined);
+  assert.equal((await f.call('bob',`${route}/join`,{},headers)).game.status,'setup');
+  assert.equal((await f.call('eve',`${route}/join`,{},headers)).status,409);
+  assert.equal((await f.call('eve',route,undefined,headers)).game.fen,undefined);
+});
+
+test('a puzzle race has no deadline, independent boards, and a single winner on concurrent completion',async()=>{
+  const f=fixture();await f.players();
+  const {profile}=await f.call('bob','me');
+  const made=await f.call('alice','games',{variant:'puzzle',mode:'friend',difficulty:'normal',friendCode:profile.friendCode});
+  const id=made.game.id,route=`games/${id}`;
+  assert.equal((await f.call('bob',`${route}/join`,{})).game.status,'setup');
+  const [puzzleId,fen,line]=[...puzzleCatalog.puzzles.normal,...(puzzleCatalog.retired?.normal??[])].find(puzzle=>puzzle[0]==='003S3');
+  const row=f.sqlite.prepare('SELECT state_json FROM games WHERE id=?').get(id);
+  f.sqlite.prepare('UPDATE games SET state_json=? WHERE id=?').run(JSON.stringify({...JSON.parse(row.state_json),puzzleId}),id);
+  const moves=line.split(' ');
+  const submit=(user,body)=>f.call(user,`${route}/action`,body);
+  const before=await Promise.all(['alice','bob'].map(user=>submit(user,{type:'ready'})));
+  assert.ok(before.every(response=>response.status===200&&response.game.fen===undefined&&response.game.solution===undefined));
+  assert.equal((await submit('alice',{type:'move',ply:0,uci:moves[0]})).status,409);
+
+  f.tick(7200000);
+  const [alice,bob]=await Promise.all(['alice','bob'].map(user=>f.call(user,route)));
+  for(const {game} of [alice,bob]){
+    assert.equal(game.status,'active');
+    assert.equal(game.fen,fen);
+    assert.deepEqual(game.moves,[]);
+    assert.equal(game.solution,undefined);
+    assert.equal(game.alternative,undefined);
+    assert.equal(game.continuation,undefined);
+    assert.equal(game.clock,undefined);
+    assert.deepEqual(game.progress,{total:(moves.length+1)/2,mine:0,opponent:0});
+  }
+  const wrong=new Chess(fen).moves({verbose:true}).find(move=>move.lan!==moves[0]&&!move.san.endsWith('#'));
+  const rejected=await submit('alice',{type:'move',ply:0,uci:wrong.lan});
+  assert.equal(rejected.feedback,'wrong');
+  assert.deepEqual(rejected.game.moves,[]);
+  assert.equal(rejected.game.progress.mine,0);
+  assert.equal((await submit('alice',{type:'move',ply:0,uci:moves[0]})).feedback,'cooldown');
+  f.tick(10000);
+  const first=await submit('alice',{type:'move',ply:0,uci:moves[0]});
+  assert.equal(first.feedback,'correct');
+  assert.deepEqual(first.game.moves,moves.slice(0,2));
+  assert.equal(first.game.progress.mine,1);
+  const otherView=(await f.call('bob',route)).game;
+  assert.deepEqual(otherView.moves,[]);
+  assert.deepEqual(otherView.progress,{total:(moves.length+1)/2,mine:0,opponent:1});
+  assert.equal((await submit('alice',{type:'move',ply:0,uci:moves[0]})).feedback,'stale');
+  await submit('bob',{type:'move',ply:0,uci:moves[0]});
+  for(let ply=2;ply<moves.length-1;ply+=2){
+    const progress=await Promise.all(['alice','bob'].map(user=>submit(user,{type:'move',ply,uci:moves[ply]})));
+    assert.ok(progress.every(result=>result.feedback==='correct'));
+  }
+  const results=await Promise.all(['alice','bob'].map(user=>submit(user,{type:'move',ply:moves.length-1,uci:moves.at(-1)})));
+  assert.deepEqual(results.map(({game})=>game.outcome).sort(),['loss','win']);
+  assert.equal(results[0].game.winner,results[1].game.winner);
+  assert.deepEqual(results[0].game.solution,moves);
+  assert.equal(results[0].game.elapsedMs,f.now()-alice.game.startedAt);
+  const total=(moves.length+1)/2;
+  for(const {game} of results){
+    assert.deepEqual(game.progress,game.outcome==='win'?{total,mine:total,opponent:total-1}:{total,mine:total-1,opponent:total});
+    assert.equal(game.alternative?.[0],'b7d8');
+    assert.ok(game.continuation?.length);
+  }
+  const record=(await f.call('bob','history')).games[0];
+  assert.equal(record.id,id);
+  assert.equal(record.solution,undefined);
+  assert.equal(record.alternative,undefined);
+  assert.equal(record.continuation,undefined);
+  assert.equal(record.fen,undefined);
+  const rematch=(await f.call('alice','games',{rematchOf:id})).game;
+  assert.equal(rematch.difficulty,'normal');
+  await f.call('bob',`games/${rematch.id}/join`,{});
+  const next=f.sqlite.prepare('SELECT state_json FROM games WHERE id=?').get(rematch.id);
+  assert.notEqual(JSON.parse(next.state_json).puzzleId,puzzleId);
+});
+
+test('three- and five-puzzle races share an order, preserve solves after a miss, and review every reached puzzle',async()=>{
+  const ids=['003S3','000Zo','001cr','001wb','003IX'];
+  const catalog=[...puzzleCatalog.puzzles.normal,...puzzleCatalog.retired.normal];
+  const puzzles=ids.map(id=>catalog.find(item=>item[0]===id));
+  for(const puzzleTarget of [3,5]){
+    const f=fixture();await f.players();
+    const {profile}=await f.call('bob','me');
+    const {game}=await f.call('alice','games',{variant:'puzzle',mode:'friend',difficulty:'normal',friendCode:profile.friendCode,puzzleTarget});
+    const route=`games/${game.id}`, read=user=>f.call(user,route).then(result=>result.game);
+    const submit=(user,body)=>f.call(user,`${route}/action`,body);
+    const sendMove=(user,round,ply,uci)=>submit(user,{type:'move',round,ply,uci});
+    assert.equal((await f.call('bob','invitations')).recentInvitations[0].puzzleTarget,puzzleTarget);
+    const joined=(await f.call('bob',`${route}/join`,{})).game;
+    assert.equal(joined.status,'setup');
+    assert.equal(joined.fen,undefined);
+    const state=JSON.parse(f.sqlite.prepare('SELECT state_json FROM games WHERE id=?').get(game.id).state_json);
+    assert.equal(state.race.ids.length,puzzleTarget);
+    assert.equal(new Set(state.race.ids).size,puzzleTarget);
+    state.race.ids=ids.slice(0,puzzleTarget);
+    state.puzzleId=ids[0];
+    f.sqlite.prepare('UPDATE games SET state_json=? WHERE id=?').run(JSON.stringify(state),game.id);
+    await Promise.all(['alice','bob'].map(user=>submit(user,{type:'ready'})));
+    f.tick(3000);
+
+    const solve=async(user,round,from=0)=>{
+      const steps=puzzles[round][2].split(' ');
+      let result;
+      for(let ply=from;ply<steps.length;ply+=2)result=await sendMove(user,round,ply,steps[ply]);
+      return result;
+    };
+    const first=await read('alice');
+    assert.equal(first.goal,'best-move');
+    assert.equal(first.fen,(await read('bob')).fen);
+    assert.equal(first.reviewPuzzles,undefined);
+    const advance=await solve('alice',0);
+    assert.equal(advance.feedback,'puzzle-complete');
+    assert.equal(advance.game.goal,'mate');
+    assert.equal(advance.game.fen,puzzles[1][1]);
+    assert.deepEqual(advance.game.race,{mine:{round:1,solved:1},opponent:{round:0,solved:0}});
+    assert.equal((await read('bob')).fen,first.fen);
+    assert.equal((await sendMove('alice',0,0,puzzles[0][2].split(' ')[0])).feedback,'stale');
+    assert.equal((await solve('bob',0)).game.fen,advance.game.fen);
+
+    const second=puzzles[1][2].split(' ');
+    const partial=(await sendMove('alice',1,0,second[0])).game;
+    const position=new Chess(partial.fen);
+    for(const uci of partial.moves)position.move(uci);
+    const wrong=position.moves({verbose:true}).find(move=>move.lan!==second[2]&&!move.san.endsWith('#'));
+    const miss=await sendMove('alice',1,2,wrong.lan);
+    assert.equal(miss.feedback,'wrong');
+    assert.equal(miss.game.race.mine.solved,1);
+    assert.deepEqual(miss.game.moves,partial.moves);
+    assert.equal((await sendMove('alice',1,2,second[2])).feedback,'cooldown');
+    f.tick(10000);
+    assert.equal((await solve('alice',1,2)).game.race.mine.solved,2);
+    for(let round=2;round<puzzleTarget;round++){
+      const response=await solve('alice',round);
+      assert.equal(response.game.status,round===puzzleTarget-1?'finished':'active');
+      assert.equal(response.game.race.mine.solved,round+1);
+    }
+    const [winner,loser]=await Promise.all([read('alice'),read('bob')]);
+    assert.equal(winner.outcome,'win');
+    assert.equal(loser.outcome,'loss');
+    assert.equal(loser.race.mine.solved,1);
+    assert.equal(loser.race.opponent.solved,puzzleTarget);
+    assert.equal(loser.reviewIndex,puzzleTarget-1);
+    assert.deepEqual(loser.reviewPuzzles,winner.reviewPuzzles);
+    assert.deepEqual(winner.reviewPuzzles.map(review=>review.fen),puzzles.slice(0,puzzleTarget).map(puzzle=>puzzle[1]));
+    const rematch=(await f.call('bob','games',{rematchOf:game.id})).game;
+    assert.equal(rematch.puzzleTarget,puzzleTarget);
+    assert.equal(rematch.difficulty,'normal');
+  }
+});
+
+test('the wrong-move delay follows the selected difficulty and only locks the player who missed',async()=>{
+  for(const [difficulty,delay] of [['easy',3000],['normal',10000],['hard',20000],['veryHard',20000],['extreme',20000]]){
+    const f=fixture();await f.players();
+    const {game}=await f.call('alice','games',{variant:'puzzle',mode:'invite',difficulty});
+    const path=`games/${game.id}`;
+    await f.call('bob',`${path}/join`,{}, {'x-invite-token':game.inviteToken});
+    const [puzzleId,fen,line]=puzzleCatalog.puzzles[difficulty].find(row=>row[2].includes(' '));
+    f.sqlite.prepare(`UPDATE games SET state_json=json_set(state_json,'$.puzzleId',?) WHERE id=?`).run(puzzleId,game.id);
+    const move=(user,uci)=>f.call(user,`${path}/action`,{type:'move',ply:0,uci});
+    await f.call('alice',`${path}/action`,{type:'ready'});
+    await f.call('bob',`${path}/action`,{type:'ready'});
+    f.tick(3000);
+    const answer=line.split(' ')[0];
+    const wrong=new Chess(fen).moves({verbose:true}).find(move=>move.lan!==answer&&!move.san.endsWith('#')).lan;
+    const illegal=await move('alice','a1a1');
+    assert.equal(illegal.feedback,'illegal');
+    assert.equal(illegal.game.retryAt,null);
+    const missed=await move('alice',wrong),retryAt=f.now()+delay;
+    assert.equal(missed.game.retryAt,retryAt);
+    assert.equal(missed.game.opponentRetryAt,null);
+    assert.equal((await f.call('alice',path)).game.retryAt,retryAt);
+    const other=await move('bob',answer);
+    assert.equal(other.feedback,'correct');
+    assert.equal(other.game.retryAt,null);
+    assert.equal(other.game.opponentRetryAt,retryAt);
+    f.tick(delay-1);
+    assert.equal((await move('alice',answer)).feedback,'cooldown');
+    assert.equal((await f.call('bob',path)).game.opponentRetryAt,retryAt);
+    f.tick(1);
+    assert.equal((await f.call('bob',path)).game.opponentRetryAt,null);
+    const retried=await move('alice',answer);
+    assert.equal(retried.feedback,'correct');
+    assert.equal(retried.game.retryAt,null);
+  }
+});
+
+test('a puzzle resignation finishes both views without showing an unopened puzzle',async()=>{
+  const f=fixture();await f.players();
+  const made=await f.call('alice','games',{variant:'puzzle',mode:'invite',difficulty:'hard'});
+  const route=`games/${made.game.id}`;
+  await f.call('bob',`${route}/join`,{}, {'x-invite-token':made.game.inviteToken});
+  const resigned=await f.call('bob',`${route}/action`,{type:'resign'});
+  assert.equal(resigned.game.finishReason,'resigned');
+  assert.equal(resigned.game.outcome,'loss');
+  const other=(await f.call('alice',route)).game;
+  assert.equal(other.outcome,'win');
+  assert.equal(other.fen,undefined);
+  assert.equal(other.solution,undefined);
+});
+
+test('a retired puzzle can be played and reviewed by its original room, but is skipped in the active rotation',async()=>{
+  const f=fixture();await f.players();
+  const [puzzleId,fen,line]=puzzleCatalog.retired.normal.find(item=>item[2].includes(' '));
+  const activeIds=puzzleCatalog.puzzles.normal.map(item=>item[0]);
+  assert.equal(choosePuzzle('normal',[puzzleId,...activeIds]),activeIds[0]);
+  const {game}=await f.call('alice','games',{variant:'puzzle',mode:'invite',difficulty:'normal'});
+  const route=`games/${game.id}`;
+  assert.equal((await f.call('bob',`${route}/join`,{}, {'x-invite-token':game.inviteToken})).status,200);
+  f.sqlite.prepare(`UPDATE games SET state_json=json_set(state_json,'$.puzzleId',?) WHERE id=?`).run(puzzleId,game.id);
+  for(const player of ['alice','bob'])assert.equal((await f.call(player,`${route}/action`,{type:'ready'})).status,200);
+  f.tick(3000);
+  assert.equal((await f.call('alice',route)).game.fen,fen);
+  const moves=line.split(' ');
+  for(let ply=0;ply<moves.length;ply+=2){
+    const result=await f.call('alice',`${route}/action`,{type:'move',uci:moves[ply],ply});
+    assert.equal(result.feedback,'correct');
+  }
+  const review=(await f.call('bob',route)).game;
+  assert.equal(review.status,'finished');
+  assert.deepEqual(review.solution,moves);
+});
+
+test('puzzle selection uses both players’ full history and rotates the oldest puzzle when all have appeared',async()=>{
+  const f=fixture();await f.players();
+  const [[unseen],...used]=puzzleCatalog.puzzles.easy;
+  const insert=f.sqlite.prepare(`INSERT INTO games (id,owner_user,guest_user,status,state_json,created_at,updated_at)
+    VALUES (?,?,?,'finished',?,?,?)`);
+  for(const [index,[puzzleId]] of used.entries()){
+    const owner=index%2?'alice':'eve',guest=index%2?'eve':'bob',time=f.now()-100000+index;
+    insert.run(index.toString(16).padStart(32,'0'),owner,guest,JSON.stringify({variant:'puzzle',difficulty:'easy',puzzleId}),time,time);
+  }
+  const request={variant:'puzzle',mode:'invite',difficulty:'easy'};
+  async function nextPuzzle(){
+    const {game}=await f.call('alice','games',request);
+    assert.equal((await f.call('bob',`games/${game.id}/join`,{}, {'x-invite-token':game.inviteToken})).status,200);
+    const row=f.sqlite.prepare('SELECT state_json FROM games WHERE id=?').get(game.id);
+    return JSON.parse(row.state_json).puzzleId;
+  }
+  assert.equal(await nextPuzzle(),unseen);
+  assert.equal(await nextPuzzle(),used[0][0]);
+});
+
+test('Setup Chess alternates legal placements, then plays and saves from the chosen position',async()=>{
+  const f=fixture();await f.players();
+  const {game}=await f.call('alice','games',{variant:'setup-chess',mode:'invite',color:'w',timeControl:'10+5'});
+  const id=game.id,route=`games/${id}`,headers={'x-invite-token':game.inviteToken};
+  assert.equal(game.variant,'setup-chess');
+  assert.deepEqual(game.placement.remaining,{w:39,b:39});
+  const invite=(await f.call('bob',route,undefined,headers)).game;
+  assert.equal(invite.variant,'setup-chess');
+  assert.equal(invite.placement,undefined);
+  let current=(await f.call('bob',`${route}/join`,{},headers)).game;
+  assert.equal(current.status,'setup');
+  assert.equal(current.turn,'w');
+  assert.equal(current.clock.startedAt,f.now());
+  f.tick(9000);
+  assert.equal((await f.call('alice',route)).game.clock.white,591000);
+  const place=(user,piece,square,revision=current.revision)=>f.call(user,`${route}/action`,{type:'place',piece,square,revision});
+  assert.equal((await place('bob','k','e8')).status,409);
+  assert.equal((await place('alice','p','a1')).status,400);
+  assert.equal((await place('alice','q','a4')).status,400);
+  const pieces=['k','q','r','r','b','b','n','n','p','p','p','p','p','p','p','p'];
+  const white=['e1','d1','a1','h1','c1','f1','b1','g1','a2','b2','c2','d2','e2','f2','g2','h2'];
+  const black=['e8','d8','a8','h8','c8','f8','b8','g8','a7','b7','c6','d7','e7','f7','g7','h7'];
+  for(let i=0;i<pieces.length;i++){
+    for(const [user,square] of [['alice',white[i]],['bob',black[i]]]){
+      if(i===0&&user==='bob')f.tick(6000);
+      const response=await place(user,pieces[i],square);
+      assert.equal(response.status,200,response.error);
+      current=response.game;
+    }
+    if(i===0){
+      assert.equal((await place('alice','k','f1')).status,400);
+      assert.equal((await place('alice','p','a2',current.revision-1)).status,409);
+    }
+  }
+  const initial='rnbqkbnr/pp1ppppp/2p5/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 1';
+  assert.equal(current.status,'active');
+  assert.equal(current.turn,'w');
+  assert.equal(current.initialFen,initial);
+  assert.equal(current.fen,initial);
+  assert.equal(current.analysisAvailable,true);
+  assert.deepEqual(current.placement.remaining,{w:0,b:0});
+  assert.deepEqual(current.moves,[]);
+  assert.equal(current.clock.white,671000);
+  assert.equal(current.clock.black,674000);
+  f.tick(1000);
+  const moved=(await f.action('alice',id,{type:'move',uci:'e2e4'})).game;
+  assert.equal(moved.history[0].san,'e4');
+  assert.equal(moved.clock.white,675000);
+  const undo=(await f.action('alice',id,{type:'offer',kind:'undo'})).game;
+  const restored=(await f.action('bob',id,{type:'respond',requestId:undo.request.id,accept:true})).game;
+  assert.equal(restored.fen,initial);
+  await f.action('alice',id,{type:'move',uci:'d2d4'});
+  const finished=(await f.action('bob',id,{type:'resign'})).game;
+  assert.equal(finished.status,'finished');
+  const saved=parseGame(finished.pgn);
+  assert.equal(saved.headers.Variant,'Setup Chess');
+  assert.equal(saved.startFen,initial);
+  assert.deepEqual(saved.moves.map(move=>move.san),['d4']);
+  const rematch=(await f.call('alice','games',{rematchOf:id})).game;
+  assert.equal(rematch.variant,'setup-chess');
+  assert.equal(rematch.color,'b');
+  assert.deepEqual(rematch.placement.pieces,[]);
+});
+
+test('Setup Chess records mate by placement with the checked king and game result',async()=>{
+  const f=fixture();await f.players();
+  const {game}=await f.call('alice','games',{variant:'setup-chess',mode:'invite',color:'w',timeControl:'10'});
+  await f.call('bob',`games/${game.id}/join`,{}, {'x-invite-token':game.inviteToken});
+  for(const [user,piece,square] of [['alice','k','e1'],['bob','k','e6'],['alice','r','e3']]){
+    const result=await f.action(user,game.id,{type:'place',piece,square});
+    assert.equal(result.status,200,result.error);
+  }
+  const {game:finished}=await f.call('bob',`games/${game.id}`);
+  assert.equal(finished.status,'finished');
+  assert.equal(finished.reason,'기물 배치 중 체크메이트');
+  assert.equal(finished.result,'1-0');
+  assert.deepEqual(finished.checkedColors,['b']);
+  assert.equal(finished.placement.pieces.length,3);
+  assert.equal(finished.analysisAvailable,false);
+});
+
+test('the current player can run out of time while placing, before a normal starting position exists',async()=>{
+  const f=fixture();await f.players();
+  const {game}=await f.call('alice','games',{variant:'setup-chess',mode:'invite',color:'w',timeControl:'10'});
+  await f.call('bob',`games/${game.id}/join`,{}, {'x-invite-token':game.inviteToken});
+  f.tick(1234);
+  await f.action('alice',game.id,{type:'place',piece:'k',square:'e1'});
+  f.tick(600001);
+  const {game:finished}=await f.call('alice',`games/${game.id}`);
+  assert.equal(finished.status,'finished');
+  assert.equal(finished.result,'1-0');
+  assert.equal(finished.reason,'흑 시간 초과');
+  assert.equal(finished.clock.white,598766);
+  assert.equal(finished.clock.black,0);
+  assert.equal(finished.clock.startedAt,null);
+});
+
+test('only the supported variants may create new invitations',async()=>{
+  const f=fixture();await f.players();
+  const {profile}=await f.call('bob','me');
+  for(const mode of ['invite','friend'])for(const ruleSet of ['renju','exact-five','freestyle',undefined]){
+    const request={mode,color:'random',friendCode:profile.friendCode,variant:'omok',ruleSet};
+    assert.equal((await f.call('alice','games',request)).status,400);
+  }
+  assert.equal((await f.call('alice','games',{mode:'invite',color:'w',variant:'go'})).status,400);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS count FROM games').get().count,0);
+});
+
+test('Fog of War masks active board data, last move and history for both seats and invited spectators',async()=>{
+  const f=fixture();await f.players();
+  const {game}=await f.call('alice','games',{variant:'fog-of-war',mode:'invite',color:'w'});
+  const route='games/'+game.id,invite={'x-invite-token':game.inviteToken};
+  assert.equal(game.timeControl,'3+2');
+  assert.equal(game.clock.initial,180000);
+  assert.equal(game.fog.legalMoves.length,0);
+  assert.ok(!Object.hasOwn(game,'fen')&&!Object.hasOwn(game,'moves'));
+  assert.equal((await f.call('bob',route,undefined,invite)).game.fog,undefined);
+  const {game:black}=await f.call('bob',route+'/join',{},invite);
+  assert.equal(black.turn,'w');
+  assert.equal(black.fog.legalMoves.length,0);
+  assert.ok(black.fog.pieces.every(piece=>piece.color==='b'));
+  let white=(await f.call('alice',route)).game;
+  assert.equal(white.fog.legalMoves.length,20);
+  assert.ok(white.fog.pieces.every(piece=>piece.color==='w'));
+
+  const afterE4=(await f.action('alice',game.id,{type:'move',uci:'e2e4'})).game;
+  assert.equal(afterE4.clock.white,182000);
+  assert.equal(afterE4.history[0].san,'e4');
+  const afterH6=await f.action('bob',game.id,{type:'move',uci:'h7h6'});
+  assert.equal(afterH6.game.history[0].san,'?');
+  assert.equal(afterH6.game.history[1].san,'h6');
+  assert.equal((await f.action('alice',game.id,{type:'offer',kind:'undo'})).status,400);
+
+  white=(await f.call('alice',route)).game;
+  assert.deepEqual(white.history[1],{san:'?',label:'가려진 상대 수',color:'b'});
+  assert.deepEqual(white.fog.lastMove,{});
+  assert.ok(!white.fog.visible.includes('h6'));
+  assert.ok(!white.fog.pieces.some(piece=>piece.square==='h6'));
+  assert.ok(white.fog.legalMoves.every(move=>!Object.hasOwn(move,'before')&&!Object.hasOwn(move,'after')));
+  for(const key of ['fen','initialFen','pgn','moves','check'])assert.ok(!Object.hasOwn(white,key));
+  const guestView=(await f.call('eve',route,undefined,invite)).game;
+  assert.equal(guestView.canJoin,false);
+  assert.ok(!Object.hasOwn(guestView,'fog')&&!Object.hasOwn(guestView,'history'));
+  const lobby=(await f.call('alice','lobby')).games.find(row=>row.id===game.id);
+  assert.ok(!Object.hasOwn(lobby,'fog')&&!Object.hasOwn(lobby,'history'));
+});
+
+test('capturing the king ends Fog of War and unlocks the full record and same-variant rematch',async()=>{
+  const f=fixture();await f.players();
+  const {game}=await f.call('alice','games',{variant:'fog-of-war',mode:'invite',color:'w'});
+  const route='games/'+game.id,invite={'x-invite-token':game.inviteToken};
+  await f.call('bob',route+'/join',{},invite);
+  const moves=['e2e4','e7e5','g1f3','d7d6','f1c4','c8g4','a2a3','g4f3','g2f3','d8g5','e1g1','g5g1'];
+  let response;
+  for(const [index,uci] of moves.entries()){
+    response=await f.action(index%2?'bob':'alice',game.id,{type:'move',uci});
+    assert.equal(response.status,200,response.error);
+    assert.equal(response.game.status,index===moves.length-1?'finished':'active');
+  }
+  for(const user of ['alice','bob']){
+    const {game:done}=await f.call(user,route);
+    assert.equal(done.result,'0-1');
+    assert.equal(done.reason,'상대 왕 포획');
+    assert.equal(done.fog,undefined);
+    assert.deepEqual(done.moves,moves);
+    assert.equal(done.history[10].san,'O-O');
+    assert.equal(done.history[11].san,'Qxg1#');
+    assert.match(done.pgn,/\[Variant "Fog of War"\]/);
+    assert.match(done.pgn,/Qxg1# 0-1/);
+  }
+  assert.equal((await f.action('alice',game.id,{type:'move',uci:'h1g1'})).status,409);
+  assert.notEqual((await f.action('alice',game.id,{type:'offer',kind:'undo'})).status,200);
+  const {game:rematch}=await f.call('alice','games',{rematchOf:game.id});
+  assert.equal(rematch.variant,'fog-of-war');
+  assert.equal(rematch.timeControl,'3+2');
+  assert.equal(rematch.color,'b');
+});
+
+test('bare kings can continue in Fog of War and a flag still loses the game',async()=>{
+  const f=fixture();await f.players();
+  const {game}=await f.call('alice','games',{variant:'fog-of-war',mode:'invite',color:'w'});
+  const route='games/'+game.id;
+  await f.call('bob',route+'/join',{}, {'x-invite-token':game.inviteToken});
+  f.sqlite.prepare("UPDATE games SET state_json=json_set(state_json,'$.initialFen',?) WHERE id=?")
+    .run('7k/8/8/8/8/8/8/K7 w - - 0 1',game.id);
+  const white=await f.action('alice',game.id,{type:'move',uci:'a1a2'});
+  assert.equal(white.game.status,'active');
+  const black=await f.action('bob',game.id,{type:'move',uci:'h8h7'});
+  assert.equal(black.game.status,'active');
+  f.tick(182001);
+  const {game:done}=await f.call('bob',route);
+  assert.equal(done.status,'finished');
+  assert.equal(done.result,'0-1');
+  assert.equal(done.reason,'백 시간 초과');
+  assert.equal(done.clock.white,0);
+});
+
+test('Fog of War adjudicates true stalemate and counts repeated and quiet positions',async()=>{
+  for(const {startFen,moves,reason} of [
+    {startFen:'7k/8/8/8/p1pp4/P1P5/PB1P4/KNB5 b - - 0 1',moves:['d4d3'],reason:'스테일메이트'},
+    {startFen:'7k/8/8/8/8/8/8/K7 w - - 99 50',moves:['a1a2'],reason:'50수 규칙'},
+    {moves:['g1f3','g8f6','f3g1','f6g8','g1f3','g8f6','f3g1','f6g8'],reason:'같은 국면 3회 반복'},
+  ]){
+    const f=fixture();await f.players();
+    const {game}=await f.call('alice','games',{variant:'fog-of-war',mode:'invite',color:'w'});
+    await f.call('bob',`games/${game.id}/join`,{}, {'x-invite-token':game.inviteToken});
+    if(startFen)f.sqlite.prepare("UPDATE games SET state_json=json_set(state_json,'$.initialFen',?) WHERE id=?").run(startFen,game.id);
+    const startsBlack=startFen?.split(' ')[1]==='b';
+    let response;
+    for(const [i,uci] of moves.entries()){
+      response=await f.action((i+Number(startsBlack))%2?'bob':'alice',game.id,{type:'move',uci});
+      assert.equal(response.status,200,response.error);
+    }
+    assert.equal(response.game.status,'finished');
+    assert.equal(response.game.result,'1/2-1/2');
+    assert.equal(response.game.reason,reason);
+  }
+});
+
+test('retired Omok rooms are hidden from their members and invitees and cannot be changed or rematched',async()=>{
+  const f=fixture();await f.players();
+  const friend=seedRetiredRoom(f,1,'waiting'),share=seedRetiredRoom(f,2,'waiting',{mode:'invite'});
+  const active=seedRetiredRoom(f,3,'active'),finished=seedRetiredRoom(f,4,'finished');
+  const invalid=seedRetiredRoom(f,5,'finished',{stateJson:'{invalid'});
+  const list=()=>f.sqlite.prepare('SELECT * FROM games ORDER BY id').all(),original=list();
+  f.tick(900000);
+  for(const user of ['alice','bob']){
+    for(const {id} of [friend,active,finished,invalid]){
+      assert.equal((await f.call(user,`games/${id}`)).status,404);
+    }
+    assert.deepEqual((await f.call(user,'lobby')).games,[]);
+    assert.deepEqual((await f.call(user,'history')).games,[]);
+    const inbox=await f.call(user,'invitations');
+    assert.deepEqual(inbox.invitations,[]);
+    assert.deepEqual(inbox.recentInvitations,[]);
+    assert.equal((await f.call(user,'games',{rematchOf:finished.id,variant:'chess'})).status,404);
+    assert.equal((await f.call(user,`games/${active.id}/action`,{revision:3,type:'resign'})).status,404);
+  }
+  assert.equal((await f.call('alice',`games/${friend.id}/cancel`,{})).status,404);
+  assert.equal((await f.call('bob',`games/${friend.id}/decline`,{})).status,404);
+  assert.equal((await f.call('bob',`games/${friend.id}/join`,{})).status,404);
+  const header={'x-invite-token':share.inviteToken};
+  assert.equal((await f.call('bob',`games/${share.id}`,undefined,header)).status,404);
+  assert.equal((await f.call('bob',`games/${share.id}/join`,{},header)).status,404);
+  assert.deepEqual(list(),original);
+});
+
+test('retired invitations do not take waiting slots, suppress friend requests or hide recent supported invitations',async()=>{
+  const f=fixture();await f.players();
+  const {profile}=await f.call('bob','me');
+  for(let i=0;i<81;i++)seedRetiredRoom(f,i,'waiting',{
+    createdAt:f.now()+1,
+  });
+  const created=await f.call('alice','games',{mode:'friend',variant:'janggi',color:'w',friendCode:profile.friendCode});
+  assert.equal(created.status,201);
+  const {id}=created.game;
+  const inbox=await f.call('bob','invitations');
+  assert.deepEqual(inbox.invitations.map(game=>game.id),[id]);
+  assert.deepEqual(inbox.recentInvitations.map(game=>game.id),[id]);
+  assert.deepEqual((await f.call('bob','lobby')).games.map(game=>game.id),[id]);
+  assert.equal((await f.call('bob',`games/${id}/join`,{})).game.status,'setup');
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS count FROM games').get().count,82);
+});
+
+test('Janggi setup runs Han then Cho and starts the clocks on the first turn',async()=>{
+  const f=fixture();await f.players();
+  const {game}=await f.call('alice','games',{variant:'janggi',mode:'invite',color:'w',timeControl:'10+5'});
+  assert.equal(game.ruleSet,'friendly');
+  const joined=await f.call('bob',`games/${game.id}/join`,{}, {'x-invite-token':game.inviteToken});
+  assert.equal(joined.game.status,'setup');
+  assert.equal(joined.game.turn,'b');
+  assert.equal(joined.game.clock.startedAt,null);
+  assert.equal((await f.action('alice',game.id,{type:'setup',setup:'outer'})).status,409);
+  assert.equal((await f.action('bob',game.id,{type:'setup',setup:'unknown'})).status,400);
+  assert.equal((await f.action('bob',game.id,{type:'move',uci:'pass'})).status,409);
+  f.tick(30000);
+  const han=await f.action('bob',game.id,{type:'setup',setup:'right'});
+  assert.deepEqual(han.game.setup,{w:null,b:'right'});
+  assert.equal(han.game.turn,'w');
+  assert.equal(han.game.clock.startedAt,null);
+  assert.equal((await f.call('alice','lobby')).games[0].status,'setup');
+  const cho=await f.action('alice',game.id,{type:'setup',setup:'outer'});
+  assert.equal(cho.game.status,'active');
+  assert.deepEqual(cho.game.setup,{w:'outer',b:'right'});
+  assert.equal(cho.game.clock.startedAt,cho.game.serverNow);
+  assert.equal(cho.game.clock.white,600000);
+  f.tick(2000);
+  const first=await f.action('alice',game.id,{type:'move',uci:'a4a5'});
+  assert.equal(first.status,200);
+  assert.equal(first.game.clock.white,603000);
+  assert.equal(first.game.history[0].color,'w');
+  assert.equal((await f.action('bob',game.id,{type:'move',uci:'pass'})).status,200);
+  assert.equal((await f.action('alice',game.id,{type:'move',uci:'pass'})).game.result,'1/2-1/2');
+});
+
+test('Janggi point scoring and resignation during setup persist the correct outcomes',async()=>{
+  const f=fixture();await f.players();
+  for(const resign of [false,true]){
+    const {game}=await f.call('alice','games',{variant:'janggi',ruleSet:'points',mode:'invite',color:'w'});
+    const joined=await f.call('bob',`games/${game.id}/join`,{}, {'x-invite-token':game.inviteToken});
+    assert.equal(joined.game.ruleSet,'points');
+    let result;
+    if(resign){
+      result=await f.action('alice',game.id,{type:'resign'});
+      assert.equal(result.game.reason,'초 기권');
+    }else{
+      await f.action('bob',game.id,{type:'setup',setup:'inner'});
+      await f.action('alice',game.id,{type:'setup',setup:'inner'});
+      await f.action('alice',game.id,{type:'move',uci:'pass'});
+      result=await f.action('bob',game.id,{type:'move',uci:'pass'});
+      assert.match(result.game.reason,/점수 판정.*73.5/);
+    }
+    assert.equal(result.game.status,'finished');
+    assert.equal(result.game.result,'0-1');
+    assert.equal(result.game.pgn,undefined);
+  }
+});
+
 test('login and nickname required; game records exclude private account identifiers',async()=>{const f=fixture();assert.equal((await f.call(null,'me')).signedIn,false);assert.equal((await f.call(null,'lobby')).status,401);assert.equal((await f.call('alice','lobby')).status,428);const id=await f.start();const state=await f.call('alice','games/'+id);assert.equal(state.game.color,'w');assert.ok(!JSON.stringify(state).includes('alice'));assert.equal((await f.call('eve','games/'+id)).status,404);});
 test('notification inbox is private, pending only, and removes joined, declined and cancelled requests',async()=>{
   const f=fixture();assert.deepEqual((await f.call(null,'invitations')).invitations,[]);assert.deepEqual((await f.call('new-user','invitations')).invitations,[]);
@@ -249,13 +859,16 @@ test('undo keeps requester elapsed time and removes the restored move increment'
 test('server declares time loss even without a client timeout message and refuses a late move',async()=>{const f=fixture(),id=await f.start();f.tick(600001);const late=await f.call('alice','games/'+id+'/action',{type:'move',uci:'e2e4',revision:1});assert.equal(late.status,409);const end=(await f.call('bob','games/'+id)).game;assert.equal(end.status,'finished');assert.equal(end.result,'0-1');assert.equal(end.reason,'백 시간 초과');assert.equal(end.moves.length,0);assert.equal(end.clock.white,0);});
 test('waiting room clock does not run before opponent joins',async()=>{const f=fixture();await f.players();const {game}=await f.call('alice','games',{mode:'invite',color:'w',timeControl:'10'});f.tick(3600000);assert.equal((await f.call('alice','games/'+game.id)).game.clock.white,600000);const joined=await f.call('bob','games/'+game.id+'/join',{}, {'x-invite-token':game.inviteToken});assert.equal(joined.game.clock.white,600000);});
 
-test('saved game pagination is complete, stable with tied dates and private',async()=>{
+test('saved game pagination is stable, private and complete with interspersed retired rooms',async()=>{
   const f=fixture(),id=await f.start();await f.action('bob',id,{type:'resign'});
   const original=f.sqlite.prepare('SELECT * FROM games WHERE id=?').get(id);
   for(let i=1;i<=25;i++)f.sqlite.prepare('INSERT INTO games (id,owner_user,guest_user,target_user,status,revision,state_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)').run(i.toString(16).padStart(32,'0'),original.owner_user,original.guest_user,null,'finished',original.revision,original.state_json,original.created_at,original.updated_at);
+  for(let i=0;i<42;i++)seedRetiredRoom(f,i,'finished',{createdAt:original.created_at,updatedAt:original.updated_at+(i%2)});
   const first=await f.call('alice','lobby');assert.equal(first.games.length,20);assert.ok(first.nextCursor);
   const second=await f.call('alice','history?cursor='+first.nextCursor);assert.equal(second.games.length,6);assert.equal(second.nextCursor,null);
   assert.equal(new Set([...first.games,...second.games].map(g=>g.id)).size,26);
+  assert.ok([...first.games,...second.games].every(g=>g.pgn?.includes('[Result "1-0"]')));
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS count FROM games').get().count,68);
   assert.equal((await f.call('eve','history')).games.length,0);
   assert.equal((await f.call('alice','history?cursor=invalid')).status,400);
 });

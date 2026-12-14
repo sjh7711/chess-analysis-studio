@@ -11,6 +11,9 @@ importers:
       chess.js:
         specifier: 1.4.0
         version: 1.4.0
+      fairy-stockfish-nnue.wasm:
+        specifier: 1.1.12
+        version: 1.1.12
       stockfish:
         specifier: 19.0.0
         version: 19.0.0
@@ -20,6 +23,9 @@ packages:
   chess.js@1.4.0:
     resolution: {integrity: sha512-BBJgrrtKQOzFLonR0l+k64A98NLemPwNsCskwb+29bRwobUa4iTm51E1kwGPbWXAcfdDa18nad6vpPPKPWarqw==}
 
+  fairy-stockfish-nnue.wasm@1.1.12:
+    resolution: {integrity: sha512-E0z5fvgZgIK0NoLmI6krWt5g362G4mZguANy8obTXL7EFPzyOyQn9A8OmBcjRe/s4see2s9okfULTGVnCu+1XQ==}
+
   stockfish@19.0.0:
     resolution: {integrity: sha512-jDyYLbqNpboQcMs5HodTHI2CrKL74zkQWb1+sgoNXw5HI6avTblW4G0X7afFt3BBOc6VbTSkOV64EUxm/DWSpg==}
     hasBin: true
@@ -27,5 +33,7 @@ packages:
 snapshots:
 
   chess.js@1.4.0: {}
+
+  fairy-stockfish-nnue.wasm@1.1.12: {}
 
   stockfish@19.0.0: {}

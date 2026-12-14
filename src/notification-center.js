@@ -1,7 +1,13 @@
 import {CompletionAlerts} from './completion-alerts.js';
+import {gameVariant,isVariant,puzzleDifficultyName,variantName,variantRuleName} from './game-variants.js';
 
 const STORAGE = 'chessreview.notifications.v1';
 export const invitationTime = value => ({'10':'10분','10+5':'10분 · 한 수마다 5초 추가','15+10':'15분 · 한 수마다 10초 추가','20':'20분','30':'30분','60':'60분'}[value] || value || '시간 제한 없음');
+export const isSupportedInvitation = entry => isVariant(gameVariant(entry));
+export const invitationTitle = entry => `${entry.host}님의 ${entry.variant==='puzzle'?'체스 퍼즐 대결':entry.variant?`${variantName(entry.variant)} 대국`:'대국'} 요청`;
+export const invitationDetails = entry => (entry.variant==='puzzle'
+  ?[puzzleDifficultyName(entry.difficulty),`${entry.puzzleTarget??1}문제`]
+  :[variantRuleName(entry.variant,entry.ruleSet),invitationTime(entry.timeControl)]).filter(Boolean).join(' · ');
 
 export class NotificationHistory {
   constructor(storage) {
@@ -24,7 +30,7 @@ export class NotificationHistory {
   syncInvitations(accountKey,items=[]) {
     this.accountKey=accountKey;
     // Names and game details stay on the server; only read markers are stored locally.
-    this.invitations=accountKey?items.map(item=>({...item,id:'invitation:'+item.id,gameId:item.id,kind:'invitation'})):[];
+    this.invitations=accountKey?items.filter(isSupportedInvitation).map(item=>({...item,id:'invitation:'+item.id,gameId:item.id,kind:'invitation'})):[];
   }
   entries() {
     const invitations=this.invitations.map(item=>({...item,read:this.readInvitations.includes(`${this.accountKey}:${item.gameId}`)}));
@@ -70,7 +76,7 @@ function mountNotificationCenter() {
   document.body.append(dialog);
   const $=id=>dialog.querySelector('#'+id),badge=document.createElement('span');badge.className='invitation-count';badge.hidden=true;badge.setAttribute('aria-hidden','true');bell.append(badge);
   let pending=[];
-  const statusLabels={waiting:'응답 대기',active:'수락됨 · 대국 진행 중',finished:'대국 종료',declined:'거절한 요청',cancelled:'취소된 요청'};
+  const statusLabels={waiting:'응답 대기',setup:'수락됨 · 상차림 중',active:'수락됨 · 대국 진행 중',finished:'대국 종료',declined:'거절한 요청',cancelled:'취소된 요청'};
   const make=(tag,className,text)=>{const node=document.createElement(tag);node.className=className;if(text)node.textContent=text;return node;};
   function renderBell() {
     const unread=history.entries().filter(item=>!item.read),attention=new Set([...unread.map(item=>item.id),...pending.map(item=>'invitation:'+item.id)]);
@@ -86,17 +92,18 @@ function mountNotificationCenter() {
     if(!entries.length){const empty=make('div','notification-empty');empty.append(make('strong','','아직 알림이 없습니다.'),make('p','','대국 요청과 분석 완료 알림이 여기에 표시됩니다.'));list.append(empty);return;}
     for(const entry of entries){
       const row=make('article','notification-entry'+(!entry.read?' unread':''));row.dataset.notification=entry.id;
-      const top=make('div','notification-entry-top'),title=make('strong','',entry.kind==='analysis'?'분석이 완료되었습니다':`${entry.host}님의 대국 요청`);
+      const top=make('div','notification-entry-top'),title=make('strong','',entry.kind==='analysis'?'분석이 완료되었습니다':invitationTitle(entry));
       const time=make('time','',new Intl.DateTimeFormat('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(entry.createdAt));time.dateTime=new Date(entry.createdAt).toISOString();
       top.append(title,time);row.append(top);
       if(entry.kind==='analysis')row.append(make('p','notification-entry-detail',entry.message));
       else{
-        row.append(make('p','notification-entry-detail',invitationTime(entry.timeControl)));
-        const bottom=make('div','notification-entry-bottom');bottom.append(make('span','notification-entry-status '+entry.status,statusLabels[entry.status]||'대국 요청'));
+        row.append(make('p','notification-entry-detail',invitationDetails(entry)));
+        const puzzle=entry.variant==='puzzle',puzzleStatus=puzzle&&({setup:'수락됨 · 시작 준비 중',active:'수락됨 · 퍼즐 대결 중',finished:'퍼즐 대결 종료'})[entry.status];
+        const bottom=make('div','notification-entry-bottom');bottom.append(make('span','notification-entry-status '+entry.status,puzzleStatus||statusLabels[entry.status]||'대국 요청'));
         if(entry.status==='waiting'){
           const show=make('button','notification-entry-link','요청 보기');show.onclick=()=>{dialog.close();document.querySelector(`[data-invitation="${entry.gameId}"] .invitation-accept`)?.focus();};bottom.append(show);
-        }else if(['active','finished'].includes(entry.status)){
-          const link=make('a','notification-entry-link',entry.status==='active'?'대국 열기':'기록 보기');link.href='/play?room='+encodeURIComponent(entry.gameId);bottom.append(link);
+        }else if(['setup','active','finished'].includes(entry.status)){
+          const link=make('a','notification-entry-link',entry.status==='finished'?'기록 보기':puzzle?'퍼즐 대결 열기':'대국 열기');link.href='/play?room='+encodeURIComponent(entry.gameId);bottom.append(link);
         }
         row.append(bottom);
       }

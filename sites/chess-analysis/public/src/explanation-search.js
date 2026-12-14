@@ -1,4 +1,4 @@
-import { assessedMoveResult, gameAt, reviewedSacrificeEvidence, sacrificeCandidates } from './chess-core.js';
+import { assessedMoveResult, gameAt, illustrativeOffer, sacrificeCandidates } from './chess-core.js';
 import { insightIdentity } from './insight.js';
 
 const POLICY = 'explanation-search-v1';
@@ -34,13 +34,15 @@ function request(context,kind,options,engineKey) {
   const {game,index}=context,move=game.moves[index-1],configuration=settings(options);
   const position=gameAt(game,kind==='alternative'?index-1:index);
   if (position.fen()!==(kind==='alternative'?move.before:move.after)) throw new Error('설명 분석의 시작 국면이 일치하지 않습니다.');
-  const proof=kind==='sacrifice'?reviewedSacrificeEvidence(context.before,context.after,move):null;
+  const proof=kind==='sacrifice'?illustrativeOffer(context.before,context.after,move):null;
   if (kind==='sacrifice'&&!proof) throw new Error('원본 분석에서 검증된 희생 수락 예시가 없습니다.');
-  const restrictedMoves=kind==='sacrifice'?[...new Set(sacrificeCandidates(move).flatMap(offer=>offer.captures))].sort():[];
+  const evidence=context.insight?.grade?.evidence?.branches[kind];
+  const restrictedMoves=kind==='sacrifice'?[...new Set(sacrificeCandidates(move).flatMap(offer=>offer.captures))].sort()
+    :kind==='alternative' && evidence?[evidence.pv[0]]:[];
   if (kind==='sacrifice'&&!restrictedMoves.length) throw new Error('설명할 합법적인 희생 수락이 없습니다.');
-  const sourceDepth=kind==='alternative'?context.before.depth:kind==='sacrifice'
+  const sourceDepth=evidence?.depth??(kind==='alternative'?context.before.depth:kind==='sacrifice'
     ? proof.branch.depth
-    : assessedMoveResult(context.before,context.after,move).depth-1;
+    : assessedMoveResult(context.before,context.after,move).depth-1);
   const minimumDepth=Number.isInteger(sourceDepth)?Math.max(1,sourceDepth):1;
   return {identity,position,configuration,restrictedMoves,minimumDepth,
     key:JSON.stringify([POLICY,engineKey,identity,configuration,restrictedMoves])};

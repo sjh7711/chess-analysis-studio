@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Chess, parseGame, uciMove } from '../src/chess-core.js';
 import { SAMPLE_PGN } from '../src/sample.js';
-import { createInsightLine, explainMistake, describeMove } from '../src/insight.js';
+import { createInsightLine, explainMistake, explainMove, describeMove } from '../src/insight.js';
 
 const cp=(value,pv=[])=>({score:{type:'cp',value},bestmove:pv[0],lines:[{pv}],depth:16});
 const sanLine=(fen,moves)=>{const chess=new Chess(fen);return moves.map(move=>uciMove(chess.move(move)));};
@@ -103,4 +103,82 @@ test('a quiet alternative stops at its first move rather than including an unrel
   const insight=explainMistake(move,before,cp(-448,['c5b4']));
   assert.equal(insight.alternative.focus.length,1);
   assert.equal(insight.alternative.focus.note,'');
+});
+
+test('the Scandinavian 2.d3 explanation shows the castle cost and the point of 2.exd5 through 3.d4',()=>{
+  const game=parseGame('1. e4 d5 2. d3 *'),index=3,move=game.moves[index-1];
+  const before=cp(64,sanLine(move.before,['exd5','Nf6','d4','Nxd5','c4']));
+  const after=cp(-8,sanLine(move.after,['dxe4','dxe4','Qxd1+','Kxd1','Nc6']));
+  const context={game,index,before,after};
+  const insight=explainMistake(move,before,after,context);
+  assert.match(insight.summary,/e4 폰을 지킵니다.*Qxd1\+ 4\.Kxd1.*캐슬링 권리를 잃습니다/);
+  assert.match(insight.alternativeFact,/2\.exd5.*2\.\.\.Nf6 3\.d4.*중앙/);
+  const response=createInsightLine({...context,insight},'response','full');
+  const alternative=createInsightLine({...context,insight},'alternative');
+  assert.equal(response.base.fen(),move.after);
+  assert.deepEqual(response.steps.slice(0,response.focusLength).map(step=>step.san),['dxe4','dxe4','Qxd1+','Kxd1']);
+  assert.match(response.focusResult,/캐슬링 권리를 잃습니다/);
+  const afterExchange=response.seek(response.focusLength);
+  assert.deepEqual(afterExchange.getCastlingRights('w'),{k:false,q:false});
+  assert.deepEqual(afterExchange.get('d1'),{type:'k',color:'w'});
+  assert.equal(alternative.base.fen(),move.before);
+  assert.deepEqual(alternative.steps.map(step=>step.san),['exd5','Nf6','d4','Nxd5']);
+  assert.match(alternative.focusResult,/d5 폰을 되잡은 뒤.*d4의 중앙 폰과 캐슬링 권리/);
+  assert.deepEqual(alternative.seek(alternative.focusLength).getCastlingRights('w'),{k:true,q:true});
+});
+
+test('when the queen recaptures on d5, the 2.d3 alternative explains the tempo from developing Nc3',()=>{
+  const game=parseGame('1. e4 d5 2. d3 *'),index=3,move=game.moves[index-1];
+  const before=cp(64,sanLine(move.before,['exd5','Qxd5','Nc3','Qa5']));
+  const after=cp(-8,sanLine(move.after,['dxe4','dxe4','Qxd1+']));
+  const insight=explainMistake(move,before,after);
+  assert.doesNotMatch(insight.summary,/캐슬링 권리를 잃습니다/);
+  assert.match(insight.alternativeFact,/Nc3.*전개하며 d5의 퀸을 공격/);
+  const alternative=createInsightLine({game,index,before,after,insight},'alternative');
+  assert.equal(alternative.focusLength,3);
+  assert.match(alternative.focusResult,/d5의 퀸을 공격/);
+});
+
+test('deeper 2.exd5 analysis explains the pawn exchange and development after 2...c6',()=>{
+  const game=parseGame('1. e4 d5 2. d3 *'),index=3,move=game.moves[index-1];
+  const before=cp(64,sanLine(move.before,['exd5','c6','dxc6','Nxc6','Bc4']));
+  const after=cp(-8,sanLine(move.after,['dxe4','dxe4','Qxd1+','Kxd1','Nc6']));
+  const insight=explainMistake(move,before,after);
+  assert.match(insight.alternativeFact,/2\.\.\.c6 3\.dxc6 Nxc6.*폰 하나.*나이트를 c6로 전개/);
+  const alternative=createInsightLine({game,index,before,after,insight},'alternative');
+  assert.deepEqual(alternative.steps.map(step=>step.san),['exd5','c6','dxc6','Nxc6']);
+  assert.match(alternative.focusResult,/폰 하나.*나이트를 c6로 전개/);
+});
+
+test('a king-file pawn advance explains why the pinned pawn cannot recapture the bishop',()=>{
+  const game=parseGame('2r3rk/2bb1pqp/Q2ppp2/8/1Pp1PP2/2N2N2/P5PP/3RR1K1 w - - 1 24','fen');
+  const position=new Chess(game.startFen),move=position.move('g3');
+  const before=cp(0,sanLine(move.before,['Re2','d5','exd5','Bxf4']));
+  const after=cp(-150,sanLine(move.after,['d5','exd5','Bxf4','Kf2','e5']));
+  const insight=explainMistake(move,before,after);
+  assert.match(insight.summary,/g3.*g7의 퀸과 왕 사이.*Bxf4.*f4에서 되잡으면/);
+  assert.match(insight.summary,/룩을 e1에서 e2.*g2의 폰/);
+  assert.equal(insight.response.focus.pawnPin.end,3);
+  assert.equal(insight.response.focus.length,3);
+});
+
+test('the review explains a rook offer with the actual countercheck when the main engine reply declines it',()=>{
+  const game=parseGame('[SetUp "1"]\n[FEN "b2r3r/k4p1p/p2q1np1/NppP4/3p1Q2/P4PPB/1PP4P/1K1RR3 w - - 1 24"]\n\n24. Rxd4 cxd4 25. Re7+ Kb6 *');
+  const index=1,move=game.moves[index-1];
+  const before=cp(-39,sanLine(move.before,['Rxd4','Kb6','b4']));
+  const after=cp(-39,sanLine(move.after,['Kb6','b4','Qxf4','Rxf4']));
+  const insight=explainMove(move,before,after,{game,index});
+  assert.equal(insight.grade.key,'best');
+  assert.match(insight.summary,/실전에서는 24\.\.\.cxd4로 룩을 내준 뒤 25\.Re7\+로 체크/);
+  assert.equal(insight.response.moves[0].san,'Kb6');
+});
+
+test('Na4 explains the neutral trade after 17.f4 by following the new b2 recapture',()=>{
+  const game=parseGame('r2r2k1/1b2qppp/p3pn2/1p2b3/1P6/P1NBP3/1B2QPPP/R4RK1 w - - 0 17','fen');
+  const position=new Chess(game.startFen),move=position.move('f4');
+  const before=cp(0,sanLine(move.before,['Na4','Bxb2','Nxb2','e5']));
+  const after=cp(-150,sanLine(move.after,['Bc7','Rad1','e5']));
+  const insight=explainMistake(move,before,after);
+  assert.match(insight.alternativeFact,/Bxb2 18\.Nxb2.*b2에서 되잡아.*기물 점수 차이를 유지/);
+  assert.equal(insight.alternative.focus.length,3);
 });

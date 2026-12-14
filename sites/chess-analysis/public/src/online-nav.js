@@ -1,4 +1,4 @@
-import {notificationCenter,invitationTime} from './notification-center.js';
+import {notificationCenter,invitationTitle,invitationDetails,isSupportedInvitation} from './notification-center.js';
 
 async function request(path, body) {
   const response = await fetch('/api/play/' + path, {
@@ -25,8 +25,8 @@ export class InvitationInbox {
     try {
       const data = await this.send('invitations');
       if (this.stopped || version !== this.version) return;
-      this.invitations = data.invitations.filter(item => item.canJoin && item.status === 'waiting');
-      this.recentInvitations=data.recentInvitations||[]; this.accountKey=data.accountKey||null;
+      this.invitations = data.invitations.filter(item => isSupportedInvitation(item) && item.canJoin && item.status === 'waiting');
+      this.recentInvitations=(data.recentInvitations||[]).filter(isSupportedInvitation); this.accountKey=data.accountKey||null;
       this.message = ''; this.emit();
     } catch (error) {
       if (this.stopped || version !== this.version) return;
@@ -44,12 +44,12 @@ export class InvitationInbox {
         // The server may have accepted a join before its response was interrupted.
         if (action !== 'join' || (error.status && error.status < 500)) throw error;
         const current = await this.send(`games/${id}`).catch(() => null);
-        if (!current?.game?.color || current.game.status !== 'active') throw error;
+        if (!current?.game?.color || !['setup','active'].includes(current.game.status)) throw error;
         result = current;
       }
       if (this.stopped) return;
       this.invitations = this.invitations.filter(item => item.id !== id);
-      this.recentInvitations=this.recentInvitations.map(item=>item.id===id?{...item,status:action==='join'?'active':'declined'}:item);
+      this.recentInvitations=this.recentInvitations.map(item=>item.id===id?{...item,status:action==='join'?result.game.status||'active':'declined'}:item);
       if (action === 'join') this.onAccepted(result.game.id);
     } catch (error) {
       if (this.stopped) return;
@@ -83,7 +83,7 @@ function mountInvitations() {
   function render(inbox) {
     const count = inbox.invitations.length, ids = new Set(inbox.invitations.map(item => item.id));
     const fresh = inbox.invitations.filter(item => !previousIds.has(item.id));
-    if (fresh.length) announcement.textContent = `${fresh.map(item => item.host).join(', ')}님이 대국을 요청했습니다. 상단 안내에서 수락할 수 있습니다.`;
+    if (fresh.length) announcement.textContent = `${fresh.map(invitationTitle).join(', ')}이 왔습니다. 상단 안내에서 수락할 수 있습니다.`;
     previousIds = ids;
     notificationCenter?.updateInvitations(inbox.accountKey,inbox.recentInvitations,inbox.invitations);
     for (const [id, card] of cards) if (!ids.has(id)) { card.node.remove(); cards.delete(id); }
@@ -92,10 +92,11 @@ function mountInvitations() {
       if (!card) {
         const node = element('article', 'invitation-card incoming-request'); node.dataset.invitation = invitation.id;
         const name = element('strong', 'invitation-name');
-        const description = element('p', 'invitation-description', '함께 1대1 대국을 시작할까요?');
+        const puzzle=invitation.variant==='puzzle';
+        const description = element('p', 'invitation-description', puzzle?'같은 퍼즐 한 문제를 먼저 풀어 보세요.':'함께 1대1 대국을 시작할까요?');
         const time = element('p', 'invitation-time');
         const actions = element('div', 'invitation-actions');
-        const accept = element('button', 'invitation-accept', '수락하고 대국');
+        const accept = element('button', 'invitation-accept', puzzle?'수락하고 준비':'수락하고 대국');
         const decline = element('button', 'invitation-decline', '거절');
         for (const [button, action] of [[accept, 'join'], [decline, 'decline']]) {
           button.type = 'button';
@@ -104,8 +105,8 @@ function mountInvitations() {
         actions.append(accept, decline); node.append(name, description, time, actions); list.append(node);
         card = {node, name, time, accept, decline}; cards.set(invitation.id, card);
       }
-      card.name.textContent = `${invitation.host}님의 대국 요청`;
-      card.time.textContent = invitationTime(invitation.timeControl);
+      card.name.textContent = invitationTitle(invitation);
+      card.time.textContent = invitationDetails(invitation);
       card.accept.disabled = card.decline.disabled = !!inbox.busy;
       card.node.setAttribute('aria-busy', String(inbox.busy === invitation.id));
     }

@@ -22,6 +22,19 @@ function playedSequence(fen,sans) {
   return {moves,moveIndex:moves.length-1,move:moves.at(-1),previousMove:moves.at(-2)};
 }
 
+test('a new attack on the queen can renew a threatened bishop offer when taking it loses the queen',()=>{
+  const fen='4rk2/ppp2pp1/2np4/4q3/4B3/2P1Q3/PPP2PP1/1K5R w - - 3 25';
+  for(const [san,grade] of [['f4','brilliant'],['a3','best']]) {
+    const chess=new Chess(fen),move=chess.move(san),uci=uciMove(move);
+    const continuation=['Qxe4','Rh8+','Ke7','Qxe4+'].map(next=>uciMove(chess.move(next)));
+    const before={...cp(96,uci),depth:16,configKey:'queen-counterattack'};
+    const after=acceptedOffer(before,move,96,continuation);
+    assert.equal(classifyMove(before,after,move).key,grade);
+    after.moveReview.sacrificeReview.branches[0].pv=continuation.slice(0,2);
+    assert.equal(classifyMove(before,after,move).key,'best');
+  }
+});
+
 function opportunity({color='w',original=0,offered=200,played=100,previousKey}={}) {
   const sign=color==='w'?1:-1;
   const chess=new Chess(DEFAULT_POSITION.replace(' w ',color==='w'?' b ':' w ').replace('0 1','0 30'));
@@ -37,8 +50,9 @@ function opportunity({color='w',original=0,offered=200,played=100,previousKey}={
   return {before,after,move,context};
 }
 
-test('ten move categories use expected-point loss with symmetric black evaluations',()=>{
-  assert.equal(Object.keys(MOVE_GRADES).length,10);
+test('forced moves are distinct from the ten review grades and losses are color symmetric',()=>{
+  assert.equal(Object.keys(MOVE_GRADES).length,11);
+  assert.equal(MOVE_GRADES.forced.label,'강제수');
   for(const [loss,key] of [[0,'best'],[10,'excellent'],[30,'good'],[75,'inaccuracy'],[150,'mistake'],[300,'blunder']]){
     assert.equal(classifyMove(cp(0,loss===0?'e2e4':undefined),cp(-loss),move).key,key);
     assert.equal(classifyMove(cp(0,loss===0?'e2e4':undefined),cp(loss),{...move,color:'b'}).key,key);
@@ -153,6 +167,25 @@ test('an offer of another piece needs completed capture-branch compensation',()=
   assert.equal(classifyMove(before,after,move,{previousMove}).key,'brilliant');
   assert.equal(classifyMove(before,after,move).key,'best','without linked history an existing other-piece offer is not a new sacrifice decision');
   assert.equal(after.score.value,0,'the primary evaluation remains separate from the illustrative branch');
+});
+
+test('moving the blocker can offer another piece with independently verified compensation',()=>{
+  const chess=new Chess('1r3rk1/ppp2ppp/2np1b2/7b/q6P/2PBBN2/PPP2PPQ/1K1R3R w - - 13 17');
+  const move=chess.move('Ng5'),before={...cp(101,uciMove(move)),depth:16,configKey:'opened-offer'};
+  assert.equal(sacrificeEvidence(move),null);
+  assert.equal(classifyMove(before,cp(78),move).key,'best');
+  const after=acceptedOffer(before,move,101,['h5d1','d3h7','g8h8','h1d1']);
+  assert.equal(classifyMove(before,after,move).key,'brilliant');
+  after.moveReview.sacrificeReview.branches[0].score.value=-1;
+  assert.equal(classifyMove(before,after,move).key,'best');
+});
+
+test('an immediately available queen exchange keeps the decisive-move grade',()=>{
+  const chess=new Chess('r5k1/pp1qp1bp/1nn3p1/3b4/3pNB2/P4Q2/1PP2PPP/2KR1B1R w - - 1 18');
+  const move=chess.move('Nc5'),before={...ranked(0,uciMove(move),'g2g3',-128),configKey:'opened-queen-exchange'};
+  const after=acceptedOffer(before,move,0,['d5f3','c5d7','f3d1']);
+  assert.ok(reviewedSacrificeEvidence(before,after,move));
+  assert.equal(classifyMove(before,after,move).key,'great');
 });
 
 test('continuing an earlier offer of another piece is not repeatedly awarded brilliant',()=>{

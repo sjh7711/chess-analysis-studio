@@ -22,35 +22,182 @@
   <div id="lobby" hidden>
     <section class="identity-bar"><div><strong id="my-name"></strong><span>내 친구 코드</span><code id="my-code"></code></div><button id="copy-code" class="button small">코드 복사</button></section>
     <div class="lobby-grid">
-      <section class="panel friends-panel"><span class="panel-number">01</span><h2>내 친구 목록</h2><p>시간과 색을 고르고, 친구 이름 옆에서 바로 신청하세요.</p><div class="friend-settings"><label for="friend-color">내 기물 색<select id="friend-color"><option value="random">무작위</option><option value="w">백 · 먼저 두기</option><option value="b">흑 · 나중에 두기</option></select></label><fieldset id="friend-time-options" class="time-picker"><legend>대국 시간</legend><input id="friend-time" type="hidden" value="10"><div class="time-buttons"><button type="button" data-time-control="10" aria-pressed="true" aria-label="10분" title="10분">10분</button><button type="button" data-time-control="10+5" aria-pressed="false" aria-label="10분 · 한 수마다 5초 추가" title="10분 · 한 수마다 5초 추가">10+5</button><button type="button" data-time-control="15+10" aria-pressed="false" aria-label="15분 · 한 수마다 10초 추가" title="15분 · 한 수마다 10초 추가">15+10</button><button type="button" data-time-control="20" aria-pressed="false" aria-label="20분" title="20분">20분</button><button type="button" data-time-control="30" aria-pressed="false" aria-label="30분" title="30분">30분</button><button type="button" data-time-control="60" aria-pressed="false" aria-label="60분" title="60분">60분</button></div></fieldset></div><div id="friends-list" aria-label="저장한 친구"></div><form id="add-friend-form"><label for="friend-code">친구 추가</label><div class="friend-add-row"><input id="friend-code" required placeholder="친구의 12자리 코드" maxlength="20" autocomplete="off"><button class="button">추가</button></div><p class="muted">코드는 처음 추가할 때만 입력하세요. 목록은 내 계정에 저장됩니다.</p></form></section>
-      <section class="panel"><span class="panel-number">02</span><h2>초대 링크로 시작</h2><p>방을 만들고 링크를 보내세요. 친구가 참가하면 바로 시작됩니다.</p><form id="invite-form"><label for="invite-color">내 기물 색</label><select id="invite-color"><option value="random">무작위</option><option value="w">백 · 먼저 두기</option><option value="b">흑 · 나중에 두기</option></select><fieldset id="invite-time-options" class="time-picker"><legend>대국 시간</legend><input id="invite-time" type="hidden" value="10"><div class="time-buttons"><button type="button" data-time-control="10" aria-pressed="true" aria-label="10분" title="10분">10분</button><button type="button" data-time-control="10+5" aria-pressed="false" aria-label="10분 · 한 수마다 5초 추가" title="10분 · 한 수마다 5초 추가">10+5</button><button type="button" data-time-control="15+10" aria-pressed="false" aria-label="15분 · 한 수마다 10초 추가" title="15분 · 한 수마다 10초 추가">15+10</button><button type="button" data-time-control="20" aria-pressed="false" aria-label="20분" title="20분">20분</button><button type="button" data-time-control="30" aria-pressed="false" aria-label="30분" title="30분">30분</button><button type="button" data-time-control="60" aria-pressed="false" aria-label="60분" title="60분">60분</button></div></fieldset><button class="button primary">초대 방 만들기</button></form></section>
+      <section class="panel friends-panel"><span class="panel-number">01</span><h2>내 친구 목록</h2><p>종목을 고르고 친구 이름 옆에서 바로 신청하세요.</p><div class="friend-settings"><div class="variant-create-options">
+        <label for="friend-variant">종목<select id="friend-variant"><option value="chess">체스</option><option value="setup-chess">Setup Chess</option><option value="fog-of-war">Fog of War</option><option value="janggi">장기</option><option value="puzzle">체스 퍼즐 대결</option></select></label>
+        <label id="friend-rule-row" for="friend-rule" hidden>대국 규칙<select id="friend-rule" aria-describedby="friend-rule-note"></select></label>
+        <p id="friend-rule-note" class="rule-note" hidden></p>
+        <fieldset id="friend-difficulty-options" class="time-picker puzzle-difficulty" aria-describedby="friend-puzzle-retry-note" hidden><legend>퍼즐 난이도</legend><div class="time-buttons"></div><p id="friend-puzzle-retry-note" class="puzzle-retry-note"></p></fieldset>
+        <fieldset id="friend-puzzle-target-options" class="time-picker puzzle-target" hidden><legend>승리에 필요한 문제 수</legend><div class="time-buttons"></div></fieldset>
+      </div><label for="friend-color">내 기물 색<select id="friend-color"><option value="random">무작위</option><option value="w">백 · 먼저 두기</option><option value="b">흑 · 나중에 두기</option></select></label><fieldset id="friend-time-options" class="time-picker"><legend>대국 시간</legend><input id="friend-time" type="hidden" value="10"><div class="time-buttons"><button type="button" data-time-control="3+2" aria-pressed="false" aria-label="3분 · 한 수마다 2초 추가" title="3분 · 한 수마다 2초 추가" hidden>3+2</button><button type="button" data-time-control="10" aria-pressed="true" aria-label="10분" title="10분">10분</button><button type="button" data-time-control="10+5" aria-pressed="false" aria-label="10분 · 한 수마다 5초 추가" title="10분 · 한 수마다 5초 추가">10+5</button><button type="button" data-time-control="15+10" aria-pressed="false" aria-label="15분 · 한 수마다 10초 추가" title="15분 · 한 수마다 10초 추가">15+10</button><button type="button" data-time-control="20" aria-pressed="false" aria-label="20분" title="20분">20분</button><button type="button" data-time-control="30" aria-pressed="false" aria-label="30분" title="30분">30분</button><button type="button" data-time-control="60" aria-pressed="false" aria-label="60분" title="60분">60분</button></div></fieldset></div><div id="friends-list" aria-label="저장한 친구"></div><form id="add-friend-form"><label for="friend-code">친구 추가</label><div class="friend-add-row"><input id="friend-code" required placeholder="친구의 12자리 코드" maxlength="20" autocomplete="off"><button class="button">추가</button></div><p class="muted">코드는 처음 추가할 때만 입력하세요. 목록은 내 계정에 저장됩니다.</p></form></section>
+      <section class="panel"><span class="panel-number">02</span><h2>초대 링크로 시작</h2><p>종목을 고르고 초대 링크를 보내세요.</p><form id="invite-form"><div class="variant-create-options">
+        <label for="invite-variant">종목<select id="invite-variant"><option value="chess">체스</option><option value="setup-chess">Setup Chess</option><option value="fog-of-war">Fog of War</option><option value="janggi">장기</option><option value="puzzle">체스 퍼즐 대결</option></select></label>
+        <label id="invite-rule-row" for="invite-rule" hidden>대국 규칙<select id="invite-rule" aria-describedby="invite-rule-note"></select></label>
+        <p id="invite-rule-note" class="rule-note" hidden></p>
+        <fieldset id="invite-difficulty-options" class="time-picker puzzle-difficulty" aria-describedby="invite-puzzle-retry-note" hidden><legend>퍼즐 난이도</legend><div class="time-buttons"></div><p id="invite-puzzle-retry-note" class="puzzle-retry-note"></p></fieldset>
+        <fieldset id="invite-puzzle-target-options" class="time-picker puzzle-target" hidden><legend>승리에 필요한 문제 수</legend><div class="time-buttons"></div></fieldset>
+      </div><label for="invite-color">내 기물 색</label><select id="invite-color"><option value="random">무작위</option><option value="w">백 · 먼저 두기</option><option value="b">흑 · 나중에 두기</option></select><fieldset id="invite-time-options" class="time-picker"><legend>대국 시간</legend><input id="invite-time" type="hidden" value="10"><div class="time-buttons"><button type="button" data-time-control="3+2" aria-pressed="false" aria-label="3분 · 한 수마다 2초 추가" title="3분 · 한 수마다 2초 추가" hidden>3+2</button><button type="button" data-time-control="10" aria-pressed="true" aria-label="10분" title="10분">10분</button><button type="button" data-time-control="10+5" aria-pressed="false" aria-label="10분 · 한 수마다 5초 추가" title="10분 · 한 수마다 5초 추가">10+5</button><button type="button" data-time-control="15+10" aria-pressed="false" aria-label="15분 · 한 수마다 10초 추가" title="15분 · 한 수마다 10초 추가">15+10</button><button type="button" data-time-control="20" aria-pressed="false" aria-label="20분" title="20분">20분</button><button type="button" data-time-control="30" aria-pressed="false" aria-label="30분" title="30분">30분</button><button type="button" data-time-control="60" aria-pressed="false" aria-label="60분" title="60분">60분</button></div></fieldset><button class="button primary">초대 방 만들기</button></form></section>
     </div>
     <section class="panel inbox-panel"><div class="section-title"><h2>대국함</h2><button id="refresh-lobby" class="text-button">새로고침 ↻</button></div><p class="muted">받은 요청과 진행 중인 대국이 여기에 표시됩니다.</p><div id="inbox"></div></section>
-    <section class="panel"><h2>경기 기록</h2><p class="muted">완료된 대국은 자동 저장됩니다. 기보를 내려받거나 바로 분석할 수 있습니다.</p><div id="history"></div><button id="more-history" class="button" hidden>이전 경기 더 보기</button></section>
+    <section class="panel"><h2>경기 기록</h2><p class="muted">완료된 대국의 기보와 퍼즐 대결 결과를 다시 볼 수 있습니다.</p><div id="history"></div><button id="more-history" class="button" hidden>이전 경기 더 보기</button></section>
   </div>
   <section id="room" hidden>
     <div class="room-heading"><button id="back-lobby" class="text-button"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 6 9 12 15 18"/></svg><span>대국함으로</span></button><div id="room-overlays" class="room-overlays" role="region" aria-label="대국 안내와 요청">
       <section id="request-panel" class="panel pending-panel" role="region" aria-labelledby="request-title" hidden><h3 id="request-title"></h3><p id="request-description" tabindex="0" aria-label="요청 상세 설명"></p><div id="request-response" class="button-row"><button id="accept-request" class="button primary">수락</button><button id="decline-request" class="button">거절</button></div><button id="withdraw-request" class="text-button" hidden>요청 취소</button></section>
-    </div><span id="connection-status" role="status">연결 중…</span></div>
-    <div id="join-panel" class="panel" hidden><h2 id="join-title"></h2><p>참가하면 두 사람의 대국이 시작됩니다.</p><button id="join-game" class="button primary">대국 참가</button></div>
+    </div><span id="room-variant" class="room-variant" hidden></span><span id="connection-status" role="status">연결 중…</span></div>
+    <div id="join-panel" class="panel" hidden><h2 id="join-title"></h2><p id="join-description"></p><button id="join-game" class="button primary">대국 참가</button></div>
+    <section id="puzzle-room" class="puzzle-room" aria-label="체스 퍼즐 대결" hidden>
+      <div class="game-layout puzzle-layout">
+        <div id="puzzle-position" class="board-column" hidden>
+          <div class="puzzle-board-caption"><span id="puzzle-side"></span><span id="puzzle-opponent-cue" class="puzzle-board-cue" role="status"></span></div>
+          <div class="online-board-surface">
+            <div id="puzzle-board" class="online-board" role="grid" aria-label="퍼즐 체스판"></div>
+            <span id="puzzle-progress-flash" class="puzzle-progress-flash" aria-hidden="true"></span>
+          </div>
+        </div>
+        <aside class="puzzle-sidebar">
+          <section class="panel puzzle-progress" id="puzzle-progress" aria-labelledby="puzzle-progress-title" hidden>
+            <h2 id="puzzle-progress-title">풀이 진행도</h2>
+            <div class="puzzle-progress-row">
+              <span>나</span><span id="puzzle-my-progress-text"></span>
+              <progress id="puzzle-my-progress" value="0" max="1" aria-label="내 정답 진행도"></progress>
+              <small id="puzzle-my-round" class="puzzle-round-progress" hidden></small>
+            </div>
+            <div class="puzzle-progress-row opponent">
+              <span class="puzzle-progress-label">상대 <span id="puzzle-opponent-retry" class="puzzle-opponent-retry" hidden></span></span><span id="puzzle-opponent-progress-text"></span>
+              <progress id="puzzle-opponent-progress" value="0" max="1" aria-label="상대 정답 진행도"></progress>
+              <small id="puzzle-opponent-round" class="puzzle-round-progress" hidden></small>
+            </div>
+          </section>
+          <section class="panel puzzle-panel">
+            <h2 id="puzzle-status-title" aria-live="polite"></h2>
+            <p id="puzzle-players" class="puzzle-players"></p>
+            <p id="puzzle-status"></p>
+            <p id="puzzle-feedback" class="puzzle-feedback" role="status"></p>
+            <p id="puzzle-retry-status" class="puzzle-feedback wrong" role="status" hidden></p>
+            <div id="puzzle-invite-wrap" hidden>
+              <label for="puzzle-invite-link">초대 링크</label>
+              <input id="puzzle-invite-link" readonly>
+              <button type="button" class="button" id="puzzle-copy-link">초대 링크 복사</button>
+            </div>
+            <div class="puzzle-actions">
+              <button type="button" class="button primary" id="puzzle-ready" hidden>준비 완료</button>
+              <button type="button" class="button" id="puzzle-cancel" hidden>초대 취소</button>
+              <button type="button" class="button" id="puzzle-resign" hidden>포기</button>
+              <button type="button" class="button primary" id="puzzle-review" aria-pressed="false" hidden>정답 수순 보기</button>
+              <button type="button" class="button" id="puzzle-rematch" hidden>같은 조건으로 다시 대결</button>
+              <button type="button" class="button" id="puzzle-show-result" hidden>결과 다시 보기</button>
+            </div>
+            <section id="puzzle-explanation" class="puzzle-explanation" aria-labelledby="puzzle-explanation-title" hidden>
+              <h3 id="puzzle-explanation-title">왜 최선의 수인가요?</h3>
+              <label id="puzzle-review-picker" class="puzzle-review-picker" hidden>복기할 문제 <select id="puzzle-review-select"></select></label>
+              <dl class="puzzle-explanation-notes">
+                <div><dt id="puzzle-explanation-first">첫 수</dt><dd id="puzzle-explanation-text"></dd></div>
+                <div id="puzzle-explanation-defense" hidden><dt>상대의 응수</dt><dd id="puzzle-explanation-defense-text"></dd></div>
+                <div id="puzzle-explanation-payoff" hidden><dt>얻는 이점</dt><dd id="puzzle-explanation-payoff-text"></dd></div>
+                <div id="puzzle-explanation-alternative" hidden><dt>다른 수를 두면</dt><dd id="puzzle-explanation-alternative-text"></dd></div>
+              </dl>
+              <div class="puzzle-explanation-actions" role="group" aria-label="해설 수순 선택">
+                <button id="puzzle-explanation-answer" type="button" class="button small" aria-pressed="false">정답 수순</button>
+                <button id="puzzle-explanation-continuation" type="button" class="button small" aria-pressed="false" hidden>이어서 보기</button>
+                <button id="puzzle-explanation-counterline" type="button" class="button small" aria-pressed="false" hidden>다른 수순</button>
+              </div>
+              <p id="puzzle-explanation-line" class="puzzle-line" aria-label="표시 중인 수순"></p>
+              <div class="puzzle-review-nav" id="puzzle-review-nav" role="group" aria-label="해설 수순 탐색" hidden>
+                <button type="button" class="button small" id="puzzle-prev">이전 수</button>
+                <span id="puzzle-review-step" role="status"></span>
+                <button type="button" class="button small" id="puzzle-next">다음 수</button>
+              </div>
+              <p id="puzzle-explanation-step" class="puzzle-explanation-step" role="status" hidden></p>
+            </section>
+          </section>
+        </aside>
+      </div>
+      <dialog id="puzzle-promotion" class="modal" aria-labelledby="puzzle-promotion-title">
+        <h2 id="puzzle-promotion-title">승격할 기물</h2>
+        <div class="promotion-options">
+          <button type="button" data-piece="q" class="button">퀸</button>
+          <button type="button" data-piece="r" class="button">룩</button>
+          <button type="button" data-piece="b" class="button">비숍</button>
+          <button type="button" data-piece="n" class="button">나이트</button>
+        </div>
+        <button type="button" class="button" id="puzzle-promotion-close">취소</button>
+      </dialog>
+    </section>
     <div id="game-area" class="game-layout" hidden>
-      <section class="board-column"><div id="opponent-player" class="player-bar"></div><div class="online-board-surface"><div id="online-board" class="online-board" role="grid" aria-label="대국 체스보드"></div></div><div id="self-player" class="player-bar"></div></section>
+      <section class="board-column"><div id="opponent-player" class="player-bar"></div><div class="online-board-surface"><div id="online-board" class="online-board" role="grid" aria-label="대국 체스보드"></div><div id="variant-board" class="variant-board" role="grid" hidden></div></div><div id="self-player" class="player-bar"></div></section>
       <aside class="room-sidebar">
         <div class="room-sidebar-content">
         <div id="mobile-turn-slot"></div>
         <section id="waiting-panel" class="panel" hidden><h2>친구를 기다리고 있어요</h2><p id="waiting-text"></p><div id="invite-link-wrap" hidden><label for="invite-link">초대 링크</label><input id="invite-link" readonly><button id="copy-link" class="button primary">초대 링크 복사</button></div><button id="cancel-invite" class="text-button danger">초대 취소</button></section>
-        <section id="result-panel" class="panel result-panel" hidden><p class="eyebrow">대국 종료</p><h2 id="result-title"></h2><p id="result-reason"></p><a id="analyze-game-link" class="button primary">이 경기 분석하기</a><button id="rematch-game" class="button">같은 시간으로 재대국 요청</button><button id="show-result" class="button">결과 다시 보기</button><button id="download-pgn" class="button">PGN 저장</button><p class="muted">경기 기록에 자동 저장되었습니다.</p></section>
-        <section class="panel move-mode-panel">
+        <section id="janggi-setup-panel" class="panel janggi-setup-panel" hidden><h2>장기 상차림</h2><p id="janggi-setup-status" role="status"></p><div id="janggi-setup-actions" hidden><label for="janggi-setup">내 상차림</label><select id="janggi-setup"></select><button id="janggi-setup-confirm" class="button primary" type="button">상차림 확정</button></div></section>
+        <section id="setup-chess-panel" class="panel setup-chess-panel" aria-labelledby="setup-chess-title" hidden>
+          <h2 id="setup-chess-title">기물 배치</h2>
+          <p id="setup-chess-status" role="status"></p>
+          <dl class="setup-chess-points"><div><dt>내 남은 점수</dt><dd id="setup-chess-self-points"></dd></div><div><dt>상대 남은 점수</dt><dd id="setup-chess-opponent-points"></dd></div></dl>
+          <div id="setup-chess-pieces" class="setup-chess-pieces" role="group" aria-label="배치할 기물"></div>
+          <p class="muted">자기 쪽 세 줄에 배치하세요. 폰은 둘째·셋째 줄에만 놓습니다. 배치 중에도 시계는 흐르며, 체크는 기물을 놓아 막습니다. 양쪽이 배치를 마치면 다음 차례부터 기물을 움직입니다. 캐슬링은 할 수 없습니다.</p>
+        </section>
+        <section id="result-panel" class="panel result-panel" hidden><p class="eyebrow">대국 종료</p><h2 id="result-title"></h2><p id="result-reason"></p><a id="analyze-game-link" class="button primary">이 경기 분석하기</a><button id="view-finished-record" class="button primary" type="button" hidden>기보 보기</button><button id="rematch-game" class="button">같은 시간으로 재대국 요청</button><button id="show-result" class="button">결과 다시 보기</button><button id="download-pgn" class="button">PGN 저장</button><p class="muted">경기 기록에 자동 저장되었습니다.</p></section>
+        <section id="room-move-mode" class="panel move-mode-panel">
           <div id="turn-caption" class="turn-caption" role="status"></div>
           <div class="move-mode-heading"><h2>기물 두는 방식</h2><button id="move-sound" class="sound-toggle" type="button" aria-pressed="true" aria-label="기물 이동 소리 끄기"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 5 6 9H3v6h3l5 4Z"/><path class="sound-waves" d="M15 8a6 6 0 0 1 0 8M18 5a10 10 0 0 1 0 14"/><path class="sound-muted" d="m16 9 6 6m0-6-6 6"/></svg><span class="sound-label">소리 켜짐</span></button></div>
           <div class="move-mode-row"><div id="move-mode" class="move-mode-buttons" role="group" aria-label="기물 두는 방식"><button type="button" data-move-mode="direct" aria-pressed="false">즉시 두기</button><button type="button" data-move-mode="confirm" aria-pressed="false">놓기 전 확인</button></div><button id="board-tools-toggle" type="button" aria-label="체스판 도구 열기" aria-expanded="false" aria-controls="board-tools"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 17h16M8 4v6M16 14v6"/></svg></button></div>
           <div id="board-tools"><div class="annotation-tools" role="group" aria-label="체스판 도구"><button id="annotation-mode" aria-pressed="false" title="나에게만 표시 · 드래그로 화살표, 탭으로 칸 강조">표기 모드</button><button id="annotation-clear" disabled>표기 지우기</button><button id="flip-board" title="체스판 방향 바꾸기"><span>판 뒤집기</span><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 20V4M4 8l4-4 4 4M16 4v16M12 16l4 4 4-4"/></svg></button></div><div id="mobile-tool-extras" role="group" aria-label="대국 설정"></div></div>
         </section>
+        <div id="janggi-controls" class="janggi-controls" hidden><button id="janggi-pass" class="button" type="button">한 수 쉼</button><button id="janggi-bikjang" class="button" type="button" hidden>빅장 수락</button></div>
         <div id="move-action-slot" class="move-action-slot" role="region" aria-label="이동 확인">
           <section id="pending-panel" class="panel pending-panel"><h3 id="pending-title">이동 확인</h3><p id="pending-description">둘 위치를 선택하세요.</p><div class="button-row"><button id="confirm-move" class="button primary" disabled>두기</button><button id="cancel-move" class="button" disabled>취소</button></div></section>
           <div id="action-slot-empty" class="panel action-slot-empty" hidden><strong>대국 알림</strong><span>새로운 요청이 없습니다.</span></div>
         </div>
-        <section class="panel history-panel"><h2>기보</h2><div class="history-navigation"><button id="history-first" aria-label="처음 국면" title="처음 국면"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 6 6 12 12 18M18 6 12 12 18 18"/></svg></button><button id="history-prev" aria-label="이전 기록" title="이전 기록 · 왼쪽 방향키"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 6 9 12 15 18"/></svg></button><span id="history-position" role="status"></span><button id="history-next" aria-label="다음 기록" title="다음 기록 · 오른쪽 방향키"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 6 15 12 9 18"/></svg></button><button id="history-last" aria-label="현재 대국의 최신 국면" title="현재 대국의 최신 국면"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6 12 12 6 18M12 6 18 12 12 18"/></svg></button></div><div id="online-history" class="online-history" aria-label="대국 기보"></div></section>
+        <section class="panel history-panel">
+          <h2 id="history-title">기보</h2>
+          <div id="record-header" class="record-header" hidden>
+            <div><h2 id="record-title" tabindex="-1"></h2><p id="record-outcome"></p></div>
+            <div class="record-actions"><button id="record-flip" class="button small" type="button">판 뒤집기</button><button id="record-result" class="button small" type="button">대국 결과</button><select id="fog-review-perspective" aria-label="복기 시야" hidden><option value="all">전체 보드</option><option value="w">백 시야</option><option value="b">흑 시야</option></select><button id="record-download-pgn" class="button small" type="button" hidden>PGN 저장</button><span id="record-sound-slot"></span></div>
+          </div>
+          <div class="history-navigation"><button id="history-first" aria-label="처음 국면" title="처음 국면"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 6 6 12 12 18M18 6 12 12 18 18"/></svg></button><button id="history-prev" aria-label="이전 기록" title="이전 기록 · 왼쪽 방향키"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 6 9 12 15 18"/></svg></button><span id="history-position" role="status"></span><button id="history-next" aria-label="다음 기록" title="다음 기록 · 오른쪽 방향키"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 6 15 12 9 18"/></svg></button><button id="history-last" aria-label="현재 대국의 최신 국면" title="현재 대국의 최신 국면"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6 12 12 6 18M12 6 18 12 12 18"/></svg></button></div>
+          <div id="online-history" class="online-history" aria-label="대국 기보"></div>
+        </section>
+        <section id="variant-review" class="panel variant-review" aria-labelledby="variant-review-title" hidden>
+          <div class="variant-study-header">
+            <h2 id="variant-review-title">전체 대국 분석</h2>
+            <button id="variant-review-start" class="button small primary" type="button">분석 시작</button>
+            <button id="variant-review-cancel" class="button small" type="button" hidden>중단</button>
+          </div>
+          <div id="variant-review-content" hidden>
+            <p id="variant-review-status" class="variant-analysis-status" role="status"></p>
+            <progress id="variant-review-progress" aria-label="전체 대국 분석 진행률" hidden></progress>
+            <div class="variant-review-heading">
+              <span id="variant-review-grade" class="variant-grade" hidden></span>
+              <h3 id="variant-review-move-title" hidden></h3>
+            </div>
+            <p id="variant-review-text"></p>
+            <div class="variant-review-actions">
+              <button id="variant-review-alternative" class="button small" type="button" aria-pressed="false" hidden>대안 수순</button>
+              <button id="variant-review-response" class="button small" type="button" aria-pressed="false" hidden>상대 응수</button>
+            </div>
+          </div>
+        </section>
+        <section id="variant-study" class="panel variant-study" aria-labelledby="variant-study-title" hidden>
+          <div class="variant-study-header">
+            <h2 id="variant-study-title">국면 분석</h2>
+            <button id="variant-study-toggle" class="button small" type="button" aria-expanded="false" aria-controls="variant-study-content">추천 수 계산</button>
+          </div>
+          <div id="variant-study-content" hidden>
+            <p id="variant-study-status" class="variant-analysis-status" role="status"></p>
+            <button id="variant-study-retry" class="button small" type="button" hidden>다시 계산</button>
+            <div id="variant-study-candidates" class="variant-candidates" role="group" aria-label="추천 수와 예상 수순" hidden></div>
+          </div>
+          <div id="variant-study-preview" class="variant-study-preview" hidden>
+            <div class="variant-study-nav">
+              <button id="variant-study-prev" class="button small" type="button" aria-label="예상 수순 이전 수">이전</button>
+              <span id="variant-study-position" role="status"></span>
+              <button id="variant-study-next" class="button small" type="button" aria-label="예상 수순 다음 수">다음</button>
+              <button id="variant-study-return" class="button small" type="button">기보로</button>
+            </div>
+            <div id="variant-study-steps" class="variant-study-steps" role="group" aria-label="예상 수순 이동"></div>
+          </div>
+        </section>
         </div>
         <section id="game-actions" class="game-actions"><button id="offer-undo" class="button request-button">한 수 무르기 요청</button><button id="offer-draw" class="button request-button">무승부 요청</button><button id="resign-game" class="button danger">기권</button></section>
       </aside>
@@ -72,7 +219,7 @@
 <dialog id="game-result-dialog" class="game-result-dialog" aria-labelledby="game-result-title" aria-describedby="game-result-reason">
   <button id="close-result" class="result-close" aria-label="결과 닫기"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
   <div class="result-hero">
-    <p class="result-kicker">대국 종료</p>
+    <p id="result-kicker" class="result-kicker">대국 종료</p>
     <div id="game-result-emblem" class="result-emblem" aria-hidden="true"></div>
     <h2 id="game-result-title" tabindex="-1" autofocus></h2>
     <p id="game-result-reason" class="result-reason"></p>
@@ -84,10 +231,14 @@
       <button id="result-withdraw-request" class="text-button" hidden>요청 취소</button>
     </section>
     <div class="result-scoreboard" aria-label="최종 대국 결과">
-      <div class="result-player"><span class="result-side">백</span><strong id="result-white-name"></strong><span id="result-white-score" class="result-score"></span></div>
+      <div class="result-player"><span id="result-white-side" class="result-side">백</span><strong id="result-white-name"></strong><span id="result-white-score" class="result-score"></span></div>
       <span class="result-versus" aria-hidden="true">:</span>
-      <div class="result-player"><span class="result-side">흑</span><strong id="result-black-name"></strong><span id="result-black-score" class="result-score"></span></div>
+      <div class="result-player"><span id="result-black-side" class="result-side">흑</span><strong id="result-black-name"></strong><span id="result-black-score" class="result-score"></span></div>
     </div>
+    <section id="puzzle-result-explanation" class="puzzle-explanation" aria-labelledby="puzzle-result-explanation-title" hidden>
+      <h3 id="puzzle-result-explanation-title">왜 최선의 수인가요?</h3>
+      <p id="puzzle-result-explanation-text"></p>
+    </section>
     <a id="result-analyze-link" class="button primary" href="/" aria-label="이 경기 분석하기">이 경기 분석하기</a>
     <button id="result-rematch" class="button">같은 시간으로 재대국 요청</button>
     <button id="review-finished-game" class="button">기보 살펴보기</button>

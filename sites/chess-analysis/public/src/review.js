@@ -1,4 +1,4 @@
-import { Chess, expectedPoints, hasMoveReview, hasRankingReview, needsRankingReview, hasMateReview, needsMateReview, sacrificeCandidates, scoreValue, uciMove } from './chess-core.js';
+import { Chess, contextualReviewPlan, expectedPoints, hasMoveReview, hasRankingReview, needsRankingReview, hasMateReview, needsMateReview, nearEqualCheckingOffer, needsContextualReview, sacrificeCandidates, scoreValue, uciMove } from './chess-core.js';
 import { isBookMove } from './opening-book.js';
 
 const depthMode=options=>options.searchMode==='depth';
@@ -31,13 +31,17 @@ function sameSacrificeBinding(review,before,move,depth) {
 
 async function reviewSacrifice(engine,chess,before,after,move,options) {
   const requestedDepth=Math.min(16,Math.max(1,(Number.isInteger(before.depth)?before.depth:1)-1));
-  if (sameSacrificeBinding(after.moveReview.sacrificeReview,before,move,requestedDepth)) return after;
+  const saved=after.moveReview.sacrificeReview;
+  const closeCheckingOffer=nearEqualCheckingOffer(before,after,move);
+  if (sameSacrificeBinding(saved,before,move,requestedDepth)
+    && !(closeCheckingOffer && saved.status==='not-eligible' && !saved.nearEqualChecked)) return after;
   const evidence={version:1,fen:move.after,rootFen:move.before,uci:uciMove(move),configKey:before.configKey,
-    requestedDepth,restrictedMoves:[],branches:[],status:'not-eligible'};
+    requestedDepth,restrictedMoves:[],branches:[],status:'not-eligible',...(closeCheckingOffer?{nearEqualChecked:true}:{})};
   const primary=after.moveReview.score;
   const nearBest=Math.max(0,expectedPoints(before.score,move.color)-expectedPoints(primary,move.color))<0.02;
+  const nonNegative=scoreValue(before.score,move.color)>=0 && scoreValue(primary,move.color)>=0;
   if (!after.terminal && Number.isInteger(before.depth) && before.depth>0 && nearBest
-    && scoreValue(before.score,move.color)>=0 && scoreValue(primary,move.color)>=0 && !isBookMove(move)) {
+    && (nonNegative || closeCheckingOffer) && !isBookMove(move)) {
     const captures=[...new Set(sacrificeCandidates(move).flatMap(offer=>offer.captures))].sort();
     evidence.restrictedMoves=captures;
     evidence.status=captures.length?'unverified':'no-candidates';
@@ -145,12 +149,41 @@ async function reviewConfidence(engine,chess,before,after,move,options) {
   return reviewMate(engine,chess,before,ranked,move,options);
 }
 
+async function reviewContext(engine,chess,before,after,move,options) {
+  if(!depthMode(options) || !engine?.analyze || !needsContextualReview(before,after,move))return after;
+  const plan=contextualReviewPlan(before,after,move);
+  const history=chess.history({verbose:true}), contextReview={version:1,...plan,fen:move.before,
+    uci:uciMove(move),baseDepth:before.depth,configKey:before.configKey,startFen:history[0]?.before||chess.fen(),
+    historyMoves:history.map(uciMove),status:'unverified',result:null};
+  try {
+    // One comparison on the existing single-thread worker gives every
+    // candidate the same search setup. It cannot rewrite the graph scores.
+    await engine.reset?.();
+    const result=await engine.analyze(chess,confidenceOptions(options,{depth:plan.depth,searchMode:'depth',
+      multipv:plan.roots.length,searchMoves:plan.roots}));
+    if(result.multipvComplete && result.depth===plan.depth && result.searchMode==='depth') {
+      contextReview.status='complete';
+      contextReview.result={score:result.score,bestmove:result.bestmove,depth:result.depth,searchMode:result.searchMode,
+        multipvComplete:true,lines:result.lines};
+    }
+  } catch(error) {
+    if(error?.name==='AbortError')throw error;
+  }
+  return {...after,moveReview:{...after.moveReview,contextReview}};
+}
+
+async function finishReview(engine,chess,before,after,move,options) {
+  const confident=await reviewConfidence(engine,chess,before,after,move,options);
+  const sacrifice=await reviewSacrifice(engine,chess,before,confident,move,options);
+  return reviewContext(engine,chess,before,sacrifice,move,options);
+}
+
 // Grade the played move from the same root as the engine's best move. Scores
 // from independently searched child positions are kept for the graph only.
 export async function reviewMove(engine, chess, before, after, move, options = {}) {
   if (!move || !before) return after;
   if (chess.fen()!==move.before) throw new Error('수 평가의 시작 국면이 일치하지 않습니다.');
-  if (hasMoveReview(before,after,move)) return reviewSacrifice(engine,chess,before,await reviewConfidence(engine,chess,before,after,move,options),move,options);
+  if (hasMoveReview(before,after,move)) return finishReview(engine,chess,before,after,move,options);
   const uci=uciMove(move);
   let candidate,source;
   if (after.terminal) {
@@ -180,5 +213,5 @@ export async function reviewMove(engine, chess, before, after, move, options = {
   const reviewed={...after,moveReview:{version:1,fen:move.before,uci,configKey:before.configKey,
     beforeScore:before.score,beforeDepth:before.depth,beforeBestmove:before.bestmove,
     score:candidate.score,depth:candidate.depth,pv:[...candidate.pv],source}};
-  return reviewSacrifice(engine,chess,before,await reviewConfidence(engine,chess,before,reviewed,move,options),move,options);
+  return finishReview(engine,chess,before,reviewed,move,options);
 }

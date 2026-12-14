@@ -1,21 +1,25 @@
 {
   "source": "https://github.com/lichess-org/chess-openings",
   "license": "CC0-1.0",
-  "downloaded": "2026-10-04",
+  "commit": "48a8c0e733facfdc9a3723fe882e51ec28014074",
+  "downloaded": "2026-12-12",
   "maxPlies": 36,
-  "recognition": "Named edges or legally verified arrivals at registered positions; board, turn, castling and en-passant rights are preserved.",
+  "namedPositions": 3865,
+  "relatedPositions": 4076,
+  "bookPositions": 7983,
+  "recognition": "Named positions and unambiguous nearest named ancestors in registered lines; board, turn, castling and en-passant rights are preserved.",
   "sources": [
     {
       "file": "a.tsv",
-      "sha256": "98ec3e8532b746c2a47652f9313b49660f27d6e9ba27ceec8c4f1ed8de7d751d"
+      "sha256": "3282e4c9155289a29224f9a85fba0decb46efa35c2fa5e39662d2ac48fb0f793"
     },
     {
       "file": "b.tsv",
-      "sha256": "1d5ed134ebbd87915ead5683416e37583bb3e5ae3582b4d8cb5cb4aa7ef4f623"
+      "sha256": "2744a3890879bd9dce79093147fe5b6c3a9d9d42a3388af698e67b6829be1c48"
     },
     {
       "file": "c.tsv",
-      "sha256": "45e843c7b7e79a0d04d5bda879c9bd23f5a10974488bd8615e4f4c5d0749986f"
+      "sha256": "447bbd4b15d68067b150faf12bf66aa14b18582cf80d736aaa7c0081131806ef"
     },
     {
       "file": "d.tsv",

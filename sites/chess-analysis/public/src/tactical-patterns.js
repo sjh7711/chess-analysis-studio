@@ -14,7 +14,7 @@ function direction(from,to) {
     ? [Math.sign(file),Math.sign(rank)]:null;
 }
 
-function between(from,to,blocked) {
+export function between(from,to,blocked) {
   const step=direction(from,to);
   if(!step)return false;
   let [file,rank]=at(from);
@@ -138,6 +138,96 @@ function checkingSkewers(move,after) {
   return found;
 }
 
+// A discovered check comes from a stationary slider, not necessarily the
+// piece just played. En passant can remove a second blocker on another file.
+function discoveredChecks(move,before,after) {
+  if(!after.isCheck())return [];
+  const kingSquare=after.findPiece({color:after.turn(),type:'k'})[0];
+  const checkers=after.attackers(kingSquare,move.color);
+  const cleared=[move.from];
+  if(move.flags.includes('e'))cleared.push(move.to[0]+move.from[1]);
+  return checkers.flatMap(attackerSquare=>{
+    const attackerType=after.get(attackerSquare).type,original=before.get(attackerSquare);
+    const vacated=cleared.find(sq=>between(attackerSquare,kingSquare,sq));
+    if(!vacated || !slider(attackerType) || original?.color!==move.color || original.type!==attackerType)return [];
+    return [{attackerSquare,attackerType,kingSquare,vacated,double:checkers.includes(move.to)}];
+  });
+}
+
+// A non-checking skewer is conditional. The more valuable front piece
+// must actually be attacked, with a legal retreat exposing the rear piece.
+function pieceSkewers(move,after) {
+  if(after.isCheck() || !slider(move.piece) || move.promotion)return [];
+  const values={n:3,b:3,r:5,q:9},found=[];
+  for(const front of men(after)) {
+    if(front.color===move.color || !['q','r'].includes(front.type)
+      || !after.attackers(front.square,move.color).includes(move.to))continue;
+    const step=direction(move.to,front.square);
+    let [f,r]=at(front.square);
+    for(let sq=square(f+=step[0],r+=step[1]);sq;sq=square(f+=step[0],r+=step[1])) {
+      const target=after.get(sq);
+      if(!target)continue;
+      if(target.color===front.color && values[target.type]<values[front.type]
+        && captures(after,move.color).some(m=>m.from===move.to && m.to===front.square)
+        && after.moves({square:front.square,verbose:true}).some(retreat=>!retreat.captured
+          && new Chess(retreat.after).moves({square:move.to,verbose:true}).some(t=>t.to===sq && t.captured===target.type))) {
+        found.push({attackerSquare:move.to,attackerType:move.piece,frontSquare:front.square,frontType:front.type,
+          targetSquare:sq,targetType:target.type});
+      }
+      break;
+    }
+  }
+  return found;
+}
+
+// Keep this deliberately narrow: a home-rank king boxed in by its own
+// pieces. A ladder mate, an ordinary edge check or a vacant flight square
+// is not evidence of this pattern.
+function boxedKing(position,color) {
+  const king=position.findPiece({type:'k',color})[0];
+  if(king?.[1] !== (color==='w'?'1':'8'))return null;
+  const file=at(king)[0],rank=color==='w'?1:6;
+  const exits=[-1,0,1].map(delta=>square(file+delta,rank)).filter(Boolean);
+  return exits.every(sq=>position.get(sq)?.color===color)?{king,exits}:null;
+}
+
+export function backRankMate(position) {
+  const box=boxedKing(position,position.turn());
+  if(!box || !position.isCheckmate())return null;
+  const checkers=position.attackers(box.king,position.turn()==='w'?'b':'w');
+  return checkers.length===1 && checkers[0][1]===box.king[1] && ['r','q'].includes(position.get(checkers[0]).type)
+    ?box:null;
+}
+
+// Probe a mate in one only as a threat. The real side to move can prevent
+// it. Conversely, credit luft only if the king can actually use the exit
+// against the very same checking move that was mate before the pawn push.
+function backRankPlans(move,before,after) {
+  if(move.captured || move.promotion || before.isCheck() || after.isCheck())return [];
+  const attack=['r','q'].includes(move.piece);
+  if(!attack && (move.piece!=='p' || move.from[1]!==(move.color==='w'?'2':'7')))return [];
+  const position=attack?after:before,victim=attack?after.turn():move.color;
+  const box=boxedKing(position,victim);
+  if(!box || !attack && !box.exits.includes(move.from) || after.isGameOver())return [];
+  const enemy=victim==='w'?'b':'w';
+  const origins=attack?[move.to]:men(before).filter(p=>p.color===enemy && ['r','q'].includes(p.type)).map(p=>p.square);
+  const fields=position.fen().split(' '); fields[1]=enemy; fields[3]='-';
+  const probe=new Chess(fields.join(' '));
+  for(const from of origins) {
+    for(const finish of probe.moves({square:from,verbose:true})) {
+      if(!finish.san.endsWith('#') || finish.to[1]!==box.king[1] || !backRankMate(new Chess(finish.after)))continue;
+      if(attack) {
+        if(before.moves({square:move.from,verbose:true}).some(m=>m.to===finish.to && m.san.endsWith('#')))continue;
+      } else {
+        const check=after.moves({square:from,verbose:true}).find(m=>m.to===finish.to && m.san.endsWith('+'));
+        if(!check || !new Chess(check.after).moves({square:box.king,verbose:true}).some(m=>m.to===move.from))continue;
+      }
+      return [{attack,from,to:finish.to,type:finish.piece,king:box.king,exits:box.exits.join('·')}];
+    }
+  }
+  return [];
+}
+
 function defensiveBlocks(move,before,after) {
   if(move.captured || move.piece==='k')return [];
   const enemy=move.color==='w'?'b':'w',king=men(before).find(piece=>piece.color===move.color&&piece.type==='k');
@@ -209,7 +299,10 @@ export function tacticalPatterns(move) {
   const freeze=items=>Object.freeze(items.map(item=>Object.freeze(item)));
   const result=board?Object.freeze({discovered:freeze(discoveredAttacks(board.actual,board.before,board.after)),
     discoveredDefenses:freeze(discoveredDefenses(board.actual,board.before,board.after)),
-    skewers:freeze(checkingSkewers(board.actual,board.after)),blocks:freeze(defensiveBlocks(board.actual,board.before,board.after)),
+    checks:freeze(discoveredChecks(board.actual,board.before,board.after)),
+    skewers:freeze(checkingSkewers(board.actual,board.after)),pieceSkewers:freeze(pieceSkewers(board.actual,board.after)),
+    backRank:freeze(backRankPlans(board.actual,board.before,board.after)),
+    blocks:freeze(defensiveBlocks(board.actual,board.before,board.after)),
     promotionEscapes:freeze(promotionEscapes(board.actual,board.before,board.after))}):null;
   cache.set(move,{signature,result});
   return result;

@@ -4,6 +4,8 @@ export const ENGINES = Object.freeze({
 });
 export const DEFAULT_ENGINE_ID = 'lite';
 export const REVIEW_ENGINE_ID = 'lite';
+export const SETUP_CHESS_ENGINE_ID = 'setup';
+export function engineName(id) { return id===SETUP_CHESS_ENGINE_ID?'Fairy-Stockfish':ENGINES[id].name; }
 export const FULL_ENGINE_SIZE = 99102793;
 export const ENGINE_CHUNK_SIZE = 20 * 1024 * 1024;
 export function engineChunks(parallel = false) {

@@ -1,4 +1,5 @@
 import { Chess } from './chess-core.js';
+import { isPassedPawn } from './endgame-evidence.js';
 
 const square = (file,rank) => file>=0 && file<8 && rank>=1 && rank<=8 ? `${String.fromCharCode(97+file)}${rank}` : null;
 
@@ -28,9 +29,7 @@ export function positionalPawnPurpose(move) {
   if(!position)return '';
   const file=move.to.charCodeAt(0)-97,rank=Number(move.to[1]),direction=move.color==='w'?1:-1;
   const distance=move.color==='w'?8-rank:rank-1;
-  const enemy=move.color==='w'?'b':'w';
-  const passed=!position.board().flat().some(piece=>piece?.color===enemy && piece.type==='p'
-    && Math.abs(piece.square.charCodeAt(0)-97-file)<=1 && (Number(piece.square[1])-rank)*direction>0);
+  const passed=isPassedPawn(position,move.to,move.color);
   const forward=Array.from({length:distance},(_,index)=>square(file,rank+direction*(index+1)));
   if(passed && distance>=1 && distance<=3 && forward.every(to=>!position.get(to))) {
     const remaining=['','한 칸','두 칸','세 칸'][distance];

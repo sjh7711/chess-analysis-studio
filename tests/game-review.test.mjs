@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseGame, gameAt, hasMoveReview, positionCommand, uciMove } from '../src/chess-core.js';
+import { parseGame, gameAt, hasMoveReview, positionCommand, terminalResult, uciMove } from '../src/chess-core.js';
+import { StockfishEngine } from '../src/engine.js';
+import { NodeEngineWorker } from '../scripts/node-engine-worker.mjs';
 import { reviewGame } from '../src/game-review.js';
 import { ReviewWorkerPool } from '../src/review-pool.js';
 
@@ -15,6 +17,23 @@ const deferred = () => {
   const promise = new Promise(yes => { resolve = yes; });
   return { promise, resolve };
 };
+
+test('a saved threefold result is recomputed when the PGN records a next move', async () => {
+  const continued=parseGame('1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8 5. Nf3 Nf6 1/2-1/2');
+  const repetition=terminalResult(gameAt(continued,8));
+  const isCached=result=>Boolean(result?.terminal);
+  const analyzed=await reviewGame(continued,{
+    concurrency:1,createEngine:()=>new StockfishEngine(NodeEngineWorker),
+    options:{depth:5,multipv:2,searchMode:'depth'},isCached,results:new Map([[8,repetition]]),configKey:'test-claim'
+  });
+  const after=analyzed.results.get(8);
+  assert.equal(after.terminal,undefined);
+  assert.equal(after.drawClaim,repetition.terminal);
+  assert.equal(after.depth,5);
+  assert.equal(after.lines.length,2);
+  assert.ok(hasMoveReview(after,analyzed.results.get(9),continued.moves[8]));
+  assert.equal(analyzed.results.get(10).terminal,repetition.terminal);
+});
 
 function fakeEngines({ gates, scoreChanges = {}, beforeSearch = () => {} } = {}) {
   const calls = [], workers = [];

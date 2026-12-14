@@ -15,14 +15,22 @@ const files = new Map([
   ['/notifications.css', 'notifications.css'], ['/piece-settings.css', 'piece-settings.css'],
   ['/theme.css', 'theme.css'], ['/src/theme.js', 'src/theme.js'],
   ['/src/move-sounds.js', 'src/move-sounds.js'],
+  ...['janggi-analysis','janggi-review','variant-move-sounds'].map(name => [`/src/${name}.js`, `src/${name}.js`]),
+  ...['opening-supplement','line-comparison','tactical-contrast','initiative','king-routes','piece-plans','activity','pressure'].map(name => [`/src/${name}.js`, `src/${name}.js`]),
   ['/sounds/chess-move.wav', 'sounds/chess-move.wav'],
   ['/sounds/chess-capture.wav', 'sounds/chess-capture.wav'],
-  ...['analysis-cache', 'annotations', 'app', 'background-review', 'continuation-analysis', 'exploration-chart', 'bootstrap', 'capture-proof', 'chess-core', 'coach-arrows', 'completion-alerts', 'endgame-evidence', 'engine', 'engine-options', 'explanation-search', 'explanation-playback', 'foreground-analysis', 'game-review', 'human-recommendation', 'insight', 'insight-actions', 'notification-center', 'opening-book', 'online-game-cache', 'online-nav', 'pieces', 'piece-themes', 'piece-settings', 'positional-purpose', 'review', 'review-pool', 'review-progress', 'sample', 'search-result-cache', 'study', 'tactical-patterns'].map(name => [`/src/${name}.js`, `src/${name}.js`]),
+  ...['analysis-cache', 'annotations', 'app', 'background-review', 'continuation-analysis', 'exploration-chart', 'bootstrap', 'capture-proof', 'chess-core', 'coach-arrows', 'completion-alerts', 'endgame-evidence', 'engine', 'engine-options', 'explanation-search', 'explanation-playback', 'fairy-stockfish', 'fog-chess', 'foreground-analysis', 'game-review', 'game-variants', 'human-recommendation', 'insight', 'insight-actions', 'janggi', 'notification-center', 'opening-book', 'opening-guides', 'opening-names', 'opening-reference', 'online-game-cache', 'online-nav', 'pieces', 'piece-themes', 'piece-settings', 'positional-purpose', 'review', 'review-context', 'review-pool', 'review-progress', 'sample', 'search-result-cache', 'setup-chess', 'study', 'tactical-patterns'].map(name => [`/src/${name}.js`, `src/${name}.js`]),
   ['/isolation-worker.js', 'isolation-worker.js'],
   ['/node_modules/chess.js/dist/esm/chess.js', 'node_modules/chess.js/dist/esm/chess.js'],
   ['/engine/stockfish-19-lite-single.js', 'node_modules/stockfish/bin/stockfish-19-lite-single.js'],
   ['/engine/stockfish-19-lite-single.wasm', 'node_modules/stockfish/bin/stockfish-19-lite-single.wasm'],
   ...['stockfish-19-single.js', 'stockfish-19.js', 'stockfish-19-lite.js', 'stockfish-19-lite.wasm'].map(name => [`/engine/${name}`, `node_modules/stockfish/bin/${name}`]),
+  ...['stockfish.js','stockfish.wasm','stockfish.worker.js','Copying.txt','AUTHORS'].map(name => [
+    `/engine/fairy-stockfish/${name}`, `node_modules/fairy-stockfish-nnue.wasm/${name}`,
+  ]),
+  ...['janggi-9991472750de.nnue','SOURCES.md'].map(name => [
+    `/engine/fairy-stockfish/${name}`, `engine/fairy-stockfish/${name}`,
+  ]),
   ['/licenses/stockfish.txt', 'node_modules/stockfish/Copying.txt'],
   ['/licenses/chess-js.txt', 'node_modules/chess.js/LICENSE'],
 ]);

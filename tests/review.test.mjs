@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Chess, parseGame, hasMoveReview, assessedMoveResult, classifyMove, reviewedSacrificeEvidence, sacrificeCandidates, uciMove } from '../src/chess-core.js';
+import { Chess, parseGame, hasMoveReview, assessedMoveResult, classifyMove, needsCheckingOfferReview, reviewedSacrificeEvidence, sacrificeCandidates, uciMove } from '../src/chess-core.js';
 import { reviewMove } from '../src/review.js';
 import { createInsightLine, explainMistake } from '../src/insight.js';
 
@@ -8,6 +8,33 @@ const cp=value=>({type:'cp',value});
 const root=()=>{const chess=new Chess('r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K1NR w KQkq - 0 30'),move=chess.move('Nf3');chess.undo();return{chess,move};};
 const options={depth:16,movetime:1200,multipv:3};
 const baseline=()=>({score:cp(50),depth:12,bestmove:'e2e4',configKey:'review-v2',lines:[{multipv:1,score:cp(50),depth:12,pv:['e2e4','e7e5']}]});
+
+test('a checking sacrifice near equality needs a completed compatible child and proven compensation',async()=>{
+  const chess=new Chess('r5r1/1pp1kp2/2n1b2p/2p2p2/1bP3P1/1P2B1NP/4R3/3RN1K1 w - - 0 27');
+  const move=chess.move('Nxf5+');chess.undo();
+  const fixed={depth:16,searchMode:'depth',multipv:2};
+  const result=(score,pv)=>({score:cp(score),depth:16,searchMode:'depth',multipvComplete:true,
+    configKey:'checking-offer',bestmove:pv[0],lines:[{depth:16,multipv:1,score:cp(score),pv}]});
+  const before=result(-18,['g3f5','e7f6']),after=result(-13,['e7f6']);
+  const played=await reviewMove(null,chess,before,{...after,searchMode:undefined},move,fixed);
+  const cached={...played,searchMode:'depth'};
+  assert.equal(classifyMove(before,cached,move).key,'best');
+  assert.equal(needsCheckingOfferReview(before,cached,move),true);
+  let calls=0;
+  const engine={async analyze(position,settings){
+    assert.equal(position.fen(),move.after);
+    assert.deepEqual(settings.searchMoves,['e6f5']);
+    calls++;
+    const line=result(158,['e6f5','e3g5','e7f8']);
+    return {...line,depth:15,lines:[{...line.lines[0],depth:15}]};
+  }};
+  const reviewed=await reviewMove(engine,chess,before,cached,move,fixed);
+  assert.equal(calls,1);
+  assert.equal(classifyMove(before,reviewed,move).key,'brilliant');
+  assert.equal(needsCheckingOfferReview(before,reviewed,move),false);
+  assert.equal(classifyMove(before,{...reviewed,configKey:'other'},move).key,'best');
+  assert.equal(classifyMove(before,{...reviewed,...result(-70,['e7f6'])},move).key,'best');
+});
 
 test('a played candidate uses the same completed root depth without another search',async()=>{
   const {chess,move}=root(),before=baseline(),after={score:cp(-400),depth:14,lines:[]};

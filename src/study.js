@@ -176,7 +176,7 @@ export function boardToFen(board, turn) {
   return `${ranks.join('/')} ${turn} - - 0 1`;
 }
 
-export function editedPosition(board, turn) { return validatePosition(boardToFen(board,turn)); }
+export function editedPosition(board, turn, options) { return validatePosition(boardToFen(board,turn),options); }
 
 export function materialBalance(pieces) {
   const value={p:1,n:3,b:3,r:5,q:9,k:0};
@@ -188,6 +188,7 @@ export function materialBalance(pieces) {
 export function exportLine(line, headers={}) {
   const chess=cloneChess(line.base);
   for(const key of ['White','Black','Date']) if(headers[key])chess.setHeader(key,headers[key]);
+  if(headers.Variant==='Setup Chess')chess.setHeader('Variant',headers.Variant);
   chess.setHeader('Event','Analysis variation');
   chess.setHeader('Result','*');
   const comment=(index,text)=>{
